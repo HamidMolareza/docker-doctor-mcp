@@ -1,0 +1,11 @@
+interface:
+  display_name: "Docker Doctor MCP"
+  short_description: "Diagnose and operate Docker stacks via MCP"
+  default_prompt: "Use $docker-doctor-mcp to diagnose why a Docker Compose service is unhealthy or restarting."
+
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "docker_doctor"
+      description: "Docker diagnostics MCP server providing 10 tools for stack discovery, health, errors, connectivity, and safe remediation"
+      transport: "stdio"
