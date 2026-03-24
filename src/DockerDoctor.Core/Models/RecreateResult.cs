@@ -22,6 +22,9 @@ public class RecreateResult
     [JsonPropertyName("new_status")]
     public string? NewStatus { get; init; }
 
+    [JsonPropertyName("validation_summary")]
+    public string? ValidationSummary { get; init; }
+
     [JsonPropertyName("duration_ms")]
     public long DurationMs { get; init; }
 }

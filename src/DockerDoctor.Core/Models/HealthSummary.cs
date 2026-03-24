@@ -16,6 +16,12 @@ public class HealthSummary
 
     [JsonPropertyName("issues")]
     public List<HealthIssue> Issues { get; init; } = [];
+
+    [JsonPropertyName("suspected_failing_services")]
+    public List<string> SuspectedFailingServices { get; init; } = [];
+
+    [JsonPropertyName("top_health_blockers")]
+    public List<string> TopHealthBlockers { get; init; } = [];
 }
 
 public class ServiceHealthEntry

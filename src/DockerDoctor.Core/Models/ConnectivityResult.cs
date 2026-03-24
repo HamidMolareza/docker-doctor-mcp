@@ -37,4 +37,7 @@ public class ConnectivityMatrix
 
     [JsonPropertyName("unreachable_pairs")]
     public int UnreachablePairs { get; init; }
+
+    [JsonPropertyName("summary")]
+    public string? Summary { get; init; }
 }

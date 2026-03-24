@@ -28,8 +28,17 @@ public class HostSummary
     [JsonPropertyName("stopped_containers")]
     public int StoppedContainers { get; init; }
 
+    [JsonPropertyName("restarting_containers")]
+    public int RestartingContainers { get; init; }
+
     [JsonPropertyName("total_images")]
     public int TotalImages { get; init; }
+
+    [JsonPropertyName("network_count")]
+    public int NetworkCount { get; init; }
+
+    [JsonPropertyName("volume_count")]
+    public int VolumeCount { get; init; }
 
     [JsonPropertyName("networks")]
     public List<string> Networks { get; init; } = [];

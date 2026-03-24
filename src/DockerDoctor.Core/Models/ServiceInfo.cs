@@ -35,6 +35,12 @@ public class ServiceInfo
     [JsonPropertyName("uptime")]
     public string? Uptime { get; init; }
 
+    [JsonPropertyName("last_started")]
+    public DateTimeOffset? LastStarted { get; init; }
+
+    [JsonPropertyName("last_exit_code")]
+    public int? LastExitCode { get; init; }
+
     [JsonPropertyName("depends_on")]
     public List<string> DependsOn { get; init; } = [];
 }

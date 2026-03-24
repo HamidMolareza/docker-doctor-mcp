@@ -34,4 +34,39 @@ public class DockerDoctorResponse<T>
 
     [JsonPropertyName("metadata")]
     public ResponseMetadata? Metadata { get; init; }
+
+    public static DockerDoctorResponse<T> CreateSuccess(
+        string tool,
+        T data,
+        IReadOnlyCollection<string>? evidence = null,
+        IReadOnlyCollection<string>? suggestions = null,
+        ResponseMetadata? metadata = null)
+    {
+        return new DockerDoctorResponse<T>
+        {
+            Tool = tool,
+            Data = data,
+            Evidence = evidence?.ToList() ?? [],
+            Suggestions = suggestions?.ToList() ?? [],
+            Metadata = metadata,
+        };
+    }
+
+    public static DockerDoctorResponse<T> CreateFailure(
+        string tool,
+        string error,
+        IReadOnlyCollection<string>? evidence = null,
+        IReadOnlyCollection<string>? suggestions = null,
+        ResponseMetadata? metadata = null)
+    {
+        return new DockerDoctorResponse<T>
+        {
+            Tool = tool,
+            Success = false,
+            Error = error,
+            Evidence = evidence?.ToList() ?? [],
+            Suggestions = suggestions?.ToList() ?? [],
+            Metadata = metadata,
+        };
+    }
 }

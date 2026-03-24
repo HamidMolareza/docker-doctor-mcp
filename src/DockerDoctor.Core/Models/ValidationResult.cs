@@ -11,6 +11,9 @@ public class ValidationResult
     [JsonPropertyName("valid")]
     public bool Valid { get; init; }
 
+    [JsonPropertyName("summary")]
+    public string Summary { get; init; } = "";
+
     [JsonPropertyName("findings")]
     public List<ValidationFinding> Findings { get; init; } = [];
 }
