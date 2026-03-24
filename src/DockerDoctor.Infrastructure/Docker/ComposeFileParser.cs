@@ -1,3 +1,5 @@
+using YamlDotNet.RepresentationModel;
+
 namespace DockerDoctor.Infrastructure.Docker;
 
 /// <summary>
@@ -11,8 +13,217 @@ public class ComposeFileParser
     /// </summary>
     public Dictionary<string, ComposeServiceDefinition> Parse(string composeFilePath)
     {
-        // TODO: Implement using YamlDotNet deserialization
-        throw new NotImplementedException();
+        if (string.IsNullOrWhiteSpace(composeFilePath))
+        {
+            throw new ArgumentException("Compose file path is required.", nameof(composeFilePath));
+        }
+
+        if (!File.Exists(composeFilePath))
+        {
+            throw new FileNotFoundException("Compose file not found.", composeFilePath);
+        }
+
+        using var reader = File.OpenText(composeFilePath);
+        var yaml = new YamlStream();
+        yaml.Load(reader);
+
+        if (yaml.Documents.Count == 0 || yaml.Documents[0].RootNode is not YamlMappingNode root)
+        {
+            return new Dictionary<string, ComposeServiceDefinition>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        if (!TryGetMapping(root, "services", out var servicesNode))
+        {
+            return new Dictionary<string, ComposeServiceDefinition>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        var services = new Dictionary<string, ComposeServiceDefinition>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var entry in servicesNode.Children)
+        {
+            var serviceName = GetScalarValue(entry.Key);
+            if (string.IsNullOrWhiteSpace(serviceName) || entry.Value is not YamlMappingNode serviceNode)
+            {
+                continue;
+            }
+
+            services[serviceName] = new ComposeServiceDefinition
+            {
+                Image = GetScalarValue(serviceNode, "image"),
+                Build = GetBuildContext(serviceNode),
+                Ports = GetStringList(serviceNode, "ports"),
+                Environment = GetEnvironment(serviceNode),
+                Volumes = GetStringList(serviceNode, "volumes"),
+                Networks = GetNetworks(serviceNode),
+                DependsOn = GetDependsOn(serviceNode),
+                Healthcheck = GetHealthcheck(serviceNode),
+            };
+        }
+
+        return services;
+    }
+
+    private static bool TryGetMapping(YamlMappingNode node, string key, out YamlMappingNode mapping)
+    {
+        if (node.Children.TryGetValue(new YamlScalarNode(key), out var child) && child is YamlMappingNode childMapping)
+        {
+            mapping = childMapping;
+            return true;
+        }
+
+        mapping = null!;
+        return false;
+    }
+
+    private static string? GetScalarValue(YamlMappingNode node, string key)
+    {
+        return node.Children.TryGetValue(new YamlScalarNode(key), out var child)
+            ? GetScalarValue(child)
+            : null;
+    }
+
+    private static string? GetScalarValue(YamlNode? node)
+    {
+        return node switch
+        {
+            null => null,
+            YamlScalarNode scalar => scalar.Value,
+            _ => node.ToString(),
+        };
+    }
+
+    private static string? GetBuildContext(YamlMappingNode serviceNode)
+    {
+        if (!serviceNode.Children.TryGetValue(new YamlScalarNode("build"), out var buildNode))
+        {
+            return null;
+        }
+
+        return buildNode switch
+        {
+            YamlScalarNode scalar => scalar.Value,
+            YamlMappingNode mapping => GetScalarValue(mapping, "context") ?? mapping.ToString(),
+            _ => buildNode.ToString(),
+        };
+    }
+
+    private static List<string>? GetStringList(YamlMappingNode serviceNode, string key)
+    {
+        if (!serviceNode.Children.TryGetValue(new YamlScalarNode(key), out var node))
+        {
+            return null;
+        }
+
+        return node switch
+        {
+            YamlSequenceNode sequence => sequence.Children
+                .Select(GetScalarValue)
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .Cast<string>()
+                .ToList(),
+            YamlScalarNode scalar when !string.IsNullOrWhiteSpace(scalar.Value) => [scalar.Value],
+            YamlMappingNode mapping => mapping.Children.Keys
+                .Select(GetScalarValue)
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .Cast<string>()
+                .ToList(),
+            _ => null,
+        };
+    }
+
+    private static Dictionary<string, string>? GetEnvironment(YamlMappingNode serviceNode)
+    {
+        if (!serviceNode.Children.TryGetValue(new YamlScalarNode("environment"), out var envNode))
+        {
+            return null;
+        }
+
+        var environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        switch (envNode)
+        {
+            case YamlMappingNode mapping:
+                foreach (var child in mapping.Children)
+                {
+                    var key = GetScalarValue(child.Key);
+                    if (string.IsNullOrWhiteSpace(key))
+                    {
+                        continue;
+                    }
+
+                    environment[key] = GetScalarValue(child.Value) ?? string.Empty;
+                }
+                break;
+
+            case YamlSequenceNode sequence:
+                foreach (var entry in sequence.Children.Select(GetScalarValue).Where(value => !string.IsNullOrWhiteSpace(value)))
+                {
+                    var splitIndex = entry!.IndexOf('=');
+                    if (splitIndex < 0)
+                    {
+                        environment[entry] = string.Empty;
+                        continue;
+                    }
+
+                    environment[entry[..splitIndex]] = entry[(splitIndex + 1)..];
+                }
+                break;
+        }
+
+        return environment.Count == 0 ? null : environment;
+    }
+
+    private static List<string>? GetNetworks(YamlMappingNode serviceNode)
+    {
+        return GetStringList(serviceNode, "networks");
+    }
+
+    private static List<string>? GetDependsOn(YamlMappingNode serviceNode)
+    {
+        if (!serviceNode.Children.TryGetValue(new YamlScalarNode("depends_on"), out var dependsOnNode))
+        {
+            return null;
+        }
+
+        return dependsOnNode switch
+        {
+            YamlSequenceNode sequence => sequence.Children
+                .Select(GetScalarValue)
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .Cast<string>()
+                .ToList(),
+            YamlMappingNode mapping => mapping.Children.Keys
+                .Select(GetScalarValue)
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .Cast<string>()
+                .ToList(),
+            YamlScalarNode scalar when !string.IsNullOrWhiteSpace(scalar.Value) => [scalar.Value],
+            _ => null,
+        };
+    }
+
+    private static ComposeHealthcheck? GetHealthcheck(YamlMappingNode serviceNode)
+    {
+        if (!TryGetMapping(serviceNode, "healthcheck", out var healthcheckNode))
+        {
+            return null;
+        }
+
+        return new ComposeHealthcheck
+        {
+            Test = healthcheckNode.Children.TryGetValue(new YamlScalarNode("test"), out var testNode)
+                ? testNode switch
+                {
+                    YamlSequenceNode sequence => string.Join(" ", sequence.Children.Select(GetScalarValue).Where(value => !string.IsNullOrWhiteSpace(value))),
+                    _ => GetScalarValue(testNode),
+                }
+                : null,
+            Interval = GetScalarValue(healthcheckNode, "interval"),
+            Timeout = GetScalarValue(healthcheckNode, "timeout"),
+            Retries = int.TryParse(GetScalarValue(healthcheckNode, "retries"), out var retries)
+                ? retries
+                : null,
+        };
     }
 }
 
