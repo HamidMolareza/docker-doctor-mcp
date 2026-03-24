@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.ComponentModel;
 using DockerDoctor.Core.Abstractions;
 using DockerDoctor.Core.Models;
+using DockerDoctor.Mcp.Middleware;
 using ModelContextProtocol.Server;
 
 namespace DockerDoctor.Mcp.Tools;
@@ -11,10 +13,12 @@ public sealed class StackValidateTool
     [McpServerTool(Name = "stack_validate"),
      Description("Runs validation rules against a stack: missing healthchecks, port conflicts, network misconfigurations, missing dependencies, and common anti-patterns.")]
     public async Task<DockerDoctorResponse<ValidationResult>> ExecuteAsync(
+        DockerDoctorResponseFactory responses,
         IDockerAccessLayer docker,
         [Description("Docker Compose project name")] string project,
         CancellationToken ct = default)
     {
+        var stopwatch = Stopwatch.StartNew();
         var services = await docker.GetServicesAsync(project, ct);
         var findings = new List<ValidationFinding>();
 
@@ -98,11 +102,14 @@ public sealed class StackValidateTool
                 .ThenBy(finding => finding.Rule, StringComparer.OrdinalIgnoreCase)
                 .ToList(),
         };
+        stopwatch.Stop();
 
-        return new DockerDoctorResponse<ValidationResult>
-        {
-            Tool = "stack_validate",
-            Data = result,
-        };
+        return responses.Success(
+            "stack_validate",
+            result,
+            stopwatch.ElapsedMilliseconds,
+            evidence: result.Findings.Select(finding => finding.Message).ToList(),
+            suggestions: ["Resolve blocking validation findings before restarting dependent services."],
+            rawEquivalentTokens: 500);
     }
 }

@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.ComponentModel;
 using DockerDoctor.Core.Abstractions;
 using DockerDoctor.Core.Enums;
 using DockerDoctor.Core.Models;
+using DockerDoctor.Mcp.Middleware;
 using ModelContextProtocol.Server;
 
 namespace DockerDoctor.Mcp.Tools;
@@ -12,11 +14,13 @@ public sealed class StackFixSuggestionsTool
     [McpServerTool(Name = "stack_fix_suggestions"),
      Description("Analyzes stack health, logs, and connectivity to produce prioritized, evidence-backed fix suggestions with remediation steps and safety levels.")]
     public async Task<DockerDoctorResponse<List<FixSuggestion>>> ExecuteAsync(
+        DockerDoctorResponseFactory responses,
         IDockerAccessLayer docker,
         IEnumerable<IDomainAdapter> adapters,
         [Description("Docker Compose project name")] string project,
         CancellationToken ct = default)
     {
+        var stopwatch = Stopwatch.StartNew();
         var suggestions = new List<FixSuggestion>();
         var services = await docker.GetServicesAsync(project, ct);
         var health = await docker.GetHealthSummaryAsync(project, ct);
@@ -107,11 +111,14 @@ public sealed class StackFixSuggestionsTool
                 Safety = suggestion.Safety,
             })
             .ToList();
+        stopwatch.Stop();
 
-        return new DockerDoctorResponse<List<FixSuggestion>>
-        {
-            Tool = "stack_fix_suggestions",
-            Data = suggestions,
-        };
+        return responses.Success(
+            "stack_fix_suggestions",
+            suggestions,
+            stopwatch.ElapsedMilliseconds,
+            evidence: suggestions.Select(suggestion => suggestion.Summary).ToList(),
+            suggestions: ["Use stack_recreate_component with dryRun=true before mutating a failing service."],
+            rawEquivalentTokens: 700);
     }
 }

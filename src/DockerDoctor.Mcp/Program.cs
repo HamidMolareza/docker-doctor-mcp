@@ -7,6 +7,7 @@ var builder = Host.CreateApplicationBuilder(args);
 
 builder.Services.AddDockerDoctorInfrastructure();
 builder.Services.AddSingleton<SecretRedactionMiddleware>();
+builder.Services.AddSingleton<DockerDoctorResponseFactory>();
 
 builder.Services
     .AddMcpServer()

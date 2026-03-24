@@ -1,8 +1,11 @@
 using DockerDoctor.Core.Abstractions;
 using DockerDoctor.Core.Enums;
 using DockerDoctor.Core.Models;
+using DockerDoctor.Infrastructure.Security;
+using DockerDoctor.Mcp.Middleware;
 using DockerDoctor.Mcp.Tools;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 
@@ -10,10 +13,20 @@ namespace DockerDoctor.Tests.Tools;
 
 public class InventoryToolTests
 {
+    private static DockerDoctorResponseFactory CreateResponseFactory()
+    {
+        var middleware = new SecretRedactionMiddleware(
+            new SecretRedactor(),
+            NullLogger<SecretRedactionMiddleware>.Instance);
+
+        return new DockerDoctorResponseFactory(middleware);
+    }
+
     [Fact]
     public async Task DockerHostSummaryTool_ReturnsWrappedHostSummary()
     {
         var docker = new Mock<IDockerAccessLayer>();
+        var responses = CreateResponseFactory();
         var expected = new HostSummary
         {
             DockerVersion = "28.0.0",
@@ -34,7 +47,7 @@ public class InventoryToolTests
 
         var tool = new DockerHostSummaryTool();
 
-        var response = await tool.ExecuteAsync(docker.Object, CancellationToken.None);
+        var response = await tool.ExecuteAsync(responses, docker.Object, CancellationToken.None);
 
         response.Tool.Should().Be("docker_host_summary");
         response.Data.Should().BeEquivalentTo(expected);
@@ -44,6 +57,7 @@ public class InventoryToolTests
     public async Task StackDiscoverTool_ReturnsStacksFromAccessLayer()
     {
         var docker = new Mock<IDockerAccessLayer>();
+        var responses = CreateResponseFactory();
         var expected = new List<StackInfo>
         {
             new()
@@ -68,7 +82,7 @@ public class InventoryToolTests
 
         var tool = new StackDiscoverTool();
 
-        var response = await tool.ExecuteAsync(docker.Object, "demo", CancellationToken.None);
+        var response = await tool.ExecuteAsync(responses, docker.Object, "demo", CancellationToken.None);
 
         response.Tool.Should().Be("stack_discover");
         response.Data.Should().BeEquivalentTo(expected);
@@ -78,6 +92,7 @@ public class InventoryToolTests
     public async Task StackHealthSummaryTool_ReturnsHealthSummary()
     {
         var docker = new Mock<IDockerAccessLayer>();
+        var responses = CreateResponseFactory();
         var expected = new HealthSummary
         {
             OverallStatus = HealthStatus.Unhealthy,
@@ -109,7 +124,7 @@ public class InventoryToolTests
 
         var tool = new StackHealthSummaryTool();
 
-        var response = await tool.ExecuteAsync(docker.Object, "demo", CancellationToken.None);
+        var response = await tool.ExecuteAsync(responses, docker.Object, "demo", CancellationToken.None);
 
         response.Tool.Should().Be("stack_health_summary");
         response.Data.Should().BeEquivalentTo(expected);

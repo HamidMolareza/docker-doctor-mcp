@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.ComponentModel;
 using DockerDoctor.Core.Models;
+using DockerDoctor.Mcp.Middleware;
 using DockerDoctor.Infrastructure.Docker;
 using ModelContextProtocol.Server;
 
@@ -11,10 +13,12 @@ public sealed class StackConfigSummaryTool
     [McpServerTool(Name = "stack_config_summary"),
      Description("Parses docker-compose.yml and returns a compact config summary: services, images, ports, env keys, volumes, networks, and healthchecks.")]
     public Task<DockerDoctorResponse<ConfigSummary>> ExecuteAsync(
+        DockerDoctorResponseFactory responses,
         ComposeFileParser parser,
         [Description("Path to docker-compose.yml file")] string composeFile,
         CancellationToken ct = default)
     {
+        var stopwatch = Stopwatch.StartNew();
         var parsedServices = parser.Parse(composeFile);
         var warnings = new List<string>();
 
@@ -45,11 +49,14 @@ public sealed class StackConfigSummaryTool
                 .ToList(),
             Warnings = warnings,
         };
+        stopwatch.Stop();
 
-        return Task.FromResult(new DockerDoctorResponse<ConfigSummary>
-        {
-            Tool = "stack_config_summary",
-            Data = summary,
-        });
+        return Task.FromResult(responses.Success(
+            "stack_config_summary",
+            summary,
+            stopwatch.ElapsedMilliseconds,
+            evidence: warnings,
+            suggestions: ["Run stack_validate or stack_fix_suggestions after reviewing config."],
+            rawEquivalentTokens: 350));
     }
 }
