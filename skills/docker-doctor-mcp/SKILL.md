@@ -162,6 +162,10 @@ stack_health_summary(project)                             → verify healthy
 stack_http_probe(url)                                     → verify responding
 ```
 
+## Error Interpretation
+
+For mapping Docker signals (exit codes, connectivity statuses, HTTP codes, log patterns) to the right tool, load `references/error-interpretation.md`.
+
 ## Anti-Patterns — Avoid These
 
 | Don't | Do instead |
