@@ -1,0 +1,12 @@
+**/.vs/
+**/bin/
+**/obj/
+*.user
+*.suo
+*.userprefs
+.idea/
+*.DotSettings.user
+*.swp
+.DS_Store
+Thumbs.db
+.vscode
