@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using DockerDoctor.Core.Abstractions;
+using DockerDoctor.Core.Enums;
 using DockerDoctor.Core.Models;
 using ModelContextProtocol.Server;
 
@@ -12,11 +13,100 @@ public sealed class StackFixSuggestionsTool
      Description("Analyzes stack health, logs, and connectivity to produce prioritized, evidence-backed fix suggestions with remediation steps and safety levels.")]
     public async Task<DockerDoctorResponse<List<FixSuggestion>>> ExecuteAsync(
         IDockerAccessLayer docker,
+        IEnumerable<IDomainAdapter> adapters,
         [Description("Docker Compose project name")] string project,
         CancellationToken ct = default)
     {
-        // TODO: Aggregate health, error, and connectivity data to generate ranked suggestions
         var suggestions = new List<FixSuggestion>();
+        var services = await docker.GetServicesAsync(project, ct);
+        var health = await docker.GetHealthSummaryAsync(project, ct);
+
+        foreach (var issue in health.Issues
+                     .Where(issue => issue.Severity >= Severity.Warning)
+                     .DistinctBy(issue => $"{issue.Service}:{issue.Message}", StringComparer.OrdinalIgnoreCase))
+        {
+            suggestions.Add(new FixSuggestion
+            {
+                Service = issue.Service,
+                Severity = issue.Severity,
+                Category = issue.Severity >= Severity.Error ? "runtime_health" : "healthcheck",
+                Summary = issue.Message,
+                Evidence = [$"Service '{issue.Service}' reported: {issue.Message}"],
+                RemediationSteps =
+                [
+                    $"Inspect recent logs for service '{issue.Service}'.",
+                    $"Review restart and health behavior for '{issue.Service}'.",
+                ],
+                Safety = SafetyLevel.ReadOnly,
+            });
+        }
+
+        foreach (var service in services.Where(service => service.ContainerId is not null))
+        {
+            var logs = await docker.GetContainerLogsAsync(service.ContainerId!, 120, ct);
+            foreach (var cluster in ToolAnalysisHelpers.ClusterErrorLines(logs).Take(2))
+            {
+                suggestions.Add(new FixSuggestion
+                {
+                    Service = service.Name,
+                    Severity = cluster.Severity,
+                    Category = "log_pattern",
+                    Summary = $"Recurring log pattern: {cluster.Pattern}",
+                    Evidence =
+                    [
+                        $"{cluster.Count} matching log lines detected for '{service.Name}'.",
+                        cluster.SampleLine,
+                    ],
+                    RemediationSteps =
+                    [
+                        $"Review application logs for '{service.Name}'.",
+                        "Correlate the repeated error with service startup dependencies.",
+                    ],
+                    Safety = SafetyLevel.ReadOnly,
+                });
+            }
+        }
+
+        foreach (var service in services)
+        {
+            foreach (var adapter in adapters.Where(adapter => adapter.CanHandle(service)))
+            {
+                var insight = await adapter.AnalyzeAsync(service, ct);
+                if (insight.Findings.Count == 0)
+                {
+                    continue;
+                }
+
+                suggestions.Add(new FixSuggestion
+                {
+                    Service = service.Name,
+                    Severity = Severity.Info,
+                    Category = $"{adapter.Name}_heuristics",
+                    Summary = insight.Summary,
+                    Evidence = insight.Findings,
+                    RemediationSteps = insight.Recommendations,
+                    Safety = SafetyLevel.ReadOnly,
+                });
+            }
+        }
+
+        suggestions = suggestions
+            .OrderByDescending(suggestion => suggestion.Severity)
+            .ThenBy(suggestion => suggestion.Service, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(suggestion => suggestion.Category, StringComparer.OrdinalIgnoreCase)
+            .Take(10)
+            .Select((suggestion, index) => new FixSuggestion
+            {
+                Rank = index + 1,
+                Service = suggestion.Service,
+                Severity = suggestion.Severity,
+                Category = suggestion.Category,
+                Summary = suggestion.Summary,
+                Evidence = suggestion.Evidence,
+                RemediationSteps = suggestion.RemediationSteps,
+                Safety = suggestion.Safety,
+            })
+            .ToList();
 
         return new DockerDoctorResponse<List<FixSuggestion>>
         {

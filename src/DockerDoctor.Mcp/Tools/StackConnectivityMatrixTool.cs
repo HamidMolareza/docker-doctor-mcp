@@ -15,9 +15,47 @@ public sealed class StackConnectivityMatrixTool
         [Description("Docker Compose project name")] string project,
         CancellationToken ct = default)
     {
-        // TODO: Build pairs from services and depends_on, run connectivity checks
         var services = await docker.GetServicesAsync(project, ct);
-        var matrix = new ConnectivityMatrix();
+        var results = new List<ConnectivityResult>();
+
+        foreach (var source in services.Where(service => !string.IsNullOrWhiteSpace(service.ContainerId)))
+        {
+            var targets = services
+                .Where(target => !string.Equals(target.Name, source.Name, StringComparison.OrdinalIgnoreCase))
+                .Where(target => source.DependsOn.Count == 0
+                    || source.DependsOn.Contains(target.Name, StringComparer.OrdinalIgnoreCase))
+                .ToList();
+
+            if (targets.Count == 0)
+            {
+                targets = services
+                    .Where(target => !string.Equals(target.Name, source.Name, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+            }
+
+            foreach (var target in targets)
+            {
+                foreach (var targetPort in ToolAnalysisHelpers.ExtractTargetPorts(target).Take(2))
+                {
+                    var result = await docker.CheckConnectivityAsync(source.ContainerId!, target.Name, targetPort, ct);
+                    results.Add(result);
+                }
+            }
+        }
+
+        var unreachablePairs = results.Count(result => result.Status != DockerDoctor.Core.Enums.ConnectivityStatus.Reachable);
+        var matrix = new ConnectivityMatrix
+        {
+            Results = results
+                .OrderBy(result => result.SourceService, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(result => result.TargetService, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(result => result.TargetPort)
+                .ToList(),
+            UnreachablePairs = unreachablePairs,
+            Summary = results.Count == 0
+                ? "No service-to-service connectivity checks could be derived."
+                : $"Checked {results.Count} service-port path(s); {unreachablePairs} were unreachable.",
+        };
 
         return new DockerDoctorResponse<ConnectivityMatrix>
         {
