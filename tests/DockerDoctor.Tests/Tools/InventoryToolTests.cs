@@ -1,11 +1,8 @@
 using DockerDoctor.Core.Abstractions;
 using DockerDoctor.Core.Enums;
 using DockerDoctor.Core.Models;
-using DockerDoctor.Infrastructure.Security;
-using DockerDoctor.Mcp.Middleware;
 using DockerDoctor.Mcp.Tools;
 using FluentAssertions;
-using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 
@@ -13,20 +10,11 @@ namespace DockerDoctor.Tests.Tools;
 
 public class InventoryToolTests
 {
-    private static DockerDoctorResponseFactory CreateResponseFactory()
-    {
-        var middleware = new SecretRedactionMiddleware(
-            new SecretRedactor(),
-            NullLogger<SecretRedactionMiddleware>.Instance);
-
-        return new DockerDoctorResponseFactory(middleware);
-    }
-
     [Fact]
     public async Task DockerHostSummaryTool_ReturnsWrappedHostSummary()
     {
         var docker = new Mock<IDockerAccessLayer>();
-        var responses = CreateResponseFactory();
+        var responses = TestResponseFactory.Create();
         var expected = new HostSummary
         {
             DockerVersion = "28.0.0",
@@ -57,7 +45,7 @@ public class InventoryToolTests
     public async Task StackDiscoverTool_ReturnsStacksFromAccessLayer()
     {
         var docker = new Mock<IDockerAccessLayer>();
-        var responses = CreateResponseFactory();
+        var responses = TestResponseFactory.Create();
         var expected = new List<StackInfo>
         {
             new()
@@ -92,7 +80,7 @@ public class InventoryToolTests
     public async Task StackHealthSummaryTool_ReturnsHealthSummary()
     {
         var docker = new Mock<IDockerAccessLayer>();
-        var responses = CreateResponseFactory();
+        var responses = TestResponseFactory.Create();
         var expected = new HealthSummary
         {
             OverallStatus = HealthStatus.Unhealthy,

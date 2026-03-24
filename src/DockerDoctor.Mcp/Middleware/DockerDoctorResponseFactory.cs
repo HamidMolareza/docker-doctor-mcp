@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using DockerDoctor.Core.Models;
 
 namespace DockerDoctor.Mcp.Middleware;
@@ -54,13 +55,50 @@ public sealed class DockerDoctorResponseFactory
 
     private T Sanitize<T>(T value)
     {
-        var json = JsonSerializer.Serialize(value, SerializerOptions);
-        var redactedJson = _redactionMiddleware.Process(json);
-        return JsonSerializer.Deserialize<T>(redactedJson, SerializerOptions) ?? value;
+        var node = JsonSerializer.SerializeToNode(value, SerializerOptions);
+        if (node is null)
+        {
+            return value;
+        }
+
+        var sanitized = SanitizeNode(node);
+        return sanitized.Deserialize<T>(SerializerOptions) ?? value;
     }
 
     private List<string> SanitizeList(IReadOnlyCollection<string>? values)
     {
         return values?.Select(_redactionMiddleware.Process).ToList() ?? [];
+    }
+
+    private JsonNode SanitizeNode(JsonNode node)
+    {
+        switch (node)
+        {
+            case JsonObject jsonObject:
+                var sanitizedObject = new JsonObject();
+                foreach (var property in jsonObject.ToList())
+                {
+                    sanitizedObject[property.Key] = property.Value is null
+                        ? null
+                        : SanitizeNode(property.Value.DeepClone());
+                }
+
+                return sanitizedObject;
+
+            case JsonArray jsonArray:
+                var sanitizedArray = new JsonArray();
+                foreach (var item in jsonArray)
+                {
+                    sanitizedArray.Add(item is null ? null : SanitizeNode(item.DeepClone()));
+                }
+
+                return sanitizedArray;
+
+            case JsonValue jsonValue when jsonValue.TryGetValue<string>(out var stringValue):
+                return JsonValue.Create(_redactionMiddleware.Process(stringValue))!;
+
+            default:
+                return node.DeepClone();
+        }
     }
 }
