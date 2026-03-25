@@ -9,6 +9,7 @@ public enum ConnectivityStatus
     DnsFailure,
     TcpRefused,
     TcpTimeout,
+    HostUnreachable,
     HttpError,
     Unknown
 }

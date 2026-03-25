@@ -29,8 +29,14 @@ public class ServiceHealthEntry
     [JsonPropertyName("name")]
     public string Name { get; init; } = "";
 
+    [JsonPropertyName("running_state")]
+    public string RunningState { get; init; } = "";
+
     [JsonPropertyName("status")]
     public HealthStatus Status { get; init; }
+
+    [JsonPropertyName("classification")]
+    public string Classification { get; init; } = "";
 
     [JsonPropertyName("restart_count")]
     public int RestartCount { get; init; }
@@ -40,6 +46,9 @@ public class ServiceHealthEntry
 
     [JsonPropertyName("last_started")]
     public DateTime? LastStarted { get; init; }
+
+    [JsonPropertyName("ports")]
+    public List<string> Ports { get; init; } = [];
 }
 
 public class HealthIssue

@@ -20,6 +20,18 @@ public class ConnectivityResult
     [JsonPropertyName("status")]
     public ConnectivityStatus Status { get; init; }
 
+    [JsonPropertyName("resolves")]
+    public bool? Resolves { get; init; }
+
+    [JsonPropertyName("target_ip")]
+    public string? TargetIp { get; init; }
+
+    [JsonPropertyName("tcp_reachable")]
+    public bool? TcpReachable { get; init; }
+
+    [JsonPropertyName("likely_layer")]
+    public string? LikelyLayer { get; init; }
+
     [JsonPropertyName("latency_ms")]
     public double? LatencyMs { get; init; }
 

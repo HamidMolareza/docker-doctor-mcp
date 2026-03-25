@@ -36,6 +36,7 @@ public sealed class StackConfigSummaryTool
                     Name = service.Key,
                     Image = service.Value.Image ?? string.Empty,
                     BuildContext = service.Value.Build,
+                    RestartPolicy = service.Value.Restart,
                     Ports = service.Value.Ports ?? [],
                     EnvironmentKeys = service.Value.Environment?.Keys
                         .OrderBy(key => key, StringComparer.OrdinalIgnoreCase)

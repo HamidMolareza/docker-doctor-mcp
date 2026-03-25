@@ -28,6 +28,9 @@ public class ServiceConfigEntry
     [JsonPropertyName("build_context")]
     public string? BuildContext { get; init; }
 
+    [JsonPropertyName("restart_policy")]
+    public string? RestartPolicy { get; init; }
+
     [JsonPropertyName("ports")]
     public List<string> Ports { get; init; } = [];
 

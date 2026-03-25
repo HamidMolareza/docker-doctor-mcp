@@ -51,6 +51,27 @@ internal static partial class ToolAnalysisHelpers
         return ports.OrderBy(port => port).ToList();
     }
 
+    public static List<int> ExtractLikelyHttpPorts(ServiceInfo service)
+    {
+        var candidates = ExtractPublishedPorts(service)
+            .Concat(ExtractTargetPorts(service))
+            .Where(port => port is 80 or 443 or 3000 or 5000 or 8000 or 8080 or 8081 or 8443)
+            .Distinct()
+            .OrderBy(port => port)
+            .ToList();
+
+        return candidates;
+    }
+
+    public static bool IsLikelyHttpService(ServiceInfo service)
+    {
+        return service.Image.Contains("nginx", StringComparison.OrdinalIgnoreCase)
+            || service.Image.Contains("httpd", StringComparison.OrdinalIgnoreCase)
+            || service.Image.Contains("traefik", StringComparison.OrdinalIgnoreCase)
+            || service.Image.Contains("caddy", StringComparison.OrdinalIgnoreCase)
+            || ExtractLikelyHttpPorts(service).Count > 0;
+    }
+
     public static List<ErrorCluster> ClusterErrorLines(IEnumerable<string> lines)
     {
         var clusters = lines

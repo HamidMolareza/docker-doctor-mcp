@@ -24,6 +24,7 @@ public sealed class StackFixSuggestionsTool
         var suggestions = new List<FixSuggestion>();
         var services = await docker.GetServicesAsync(project, ct);
         var health = await docker.GetHealthSummaryAsync(project, ct);
+        var connectivityFindings = await BuildConnectivityFindingsAsync(docker, services, ct);
 
         foreach (var issue in health.Issues
                      .Where(issue => issue.Severity >= Severity.Warning)
@@ -35,6 +36,7 @@ public sealed class StackFixSuggestionsTool
                 Severity = issue.Severity,
                 Category = issue.Severity >= Severity.Error ? "runtime_health" : "healthcheck",
                 Summary = issue.Message,
+                Confidence = "high",
                 Evidence = [$"Service '{issue.Service}' reported: {issue.Message}"],
                 RemediationSteps =
                 [
@@ -56,6 +58,7 @@ public sealed class StackFixSuggestionsTool
                     Severity = cluster.Severity,
                     Category = "log_pattern",
                     Summary = $"Recurring log pattern: {cluster.Pattern}",
+                    Confidence = cluster.Count >= 3 ? "high" : "medium",
                     Evidence =
                     [
                         $"{cluster.Count} matching log lines detected for '{service.Name}'.",
@@ -87,11 +90,27 @@ public sealed class StackFixSuggestionsTool
                     Severity = Severity.Info,
                     Category = $"{adapter.Name}_heuristics",
                     Summary = insight.Summary,
+                    Confidence = "medium",
                     Evidence = insight.Findings,
                     RemediationSteps = insight.Recommendations,
                     Safety = SafetyLevel.ReadOnly,
                 });
             }
+        }
+
+        foreach (var finding in connectivityFindings)
+        {
+            suggestions.Add(new FixSuggestion
+            {
+                Service = finding.Service,
+                Severity = finding.Severity,
+                Category = finding.Rule,
+                Summary = finding.Message,
+                Confidence = finding.Severity >= Severity.Error ? "high" : "medium",
+                Evidence = [finding.Message],
+                RemediationSteps = string.IsNullOrWhiteSpace(finding.Remediation) ? [] : [finding.Remediation],
+                Safety = SafetyLevel.ReadOnly,
+            });
         }
 
         suggestions = suggestions
@@ -106,6 +125,7 @@ public sealed class StackFixSuggestionsTool
                 Severity = suggestion.Severity,
                 Category = suggestion.Category,
                 Summary = suggestion.Summary,
+                Confidence = suggestion.Confidence,
                 Evidence = suggestion.Evidence,
                 RemediationSteps = suggestion.RemediationSteps,
                 Safety = suggestion.Safety,
@@ -120,5 +140,51 @@ public sealed class StackFixSuggestionsTool
             evidence: suggestions.Select(suggestion => suggestion.Summary).ToList(),
             suggestions: ["Use stack_recreate_component with dryRun=true before mutating a failing service."],
             rawEquivalentTokens: 700);
+    }
+
+    private static async Task<List<ValidationFinding>> BuildConnectivityFindingsAsync(
+        IDockerAccessLayer docker,
+        IReadOnlyCollection<ServiceInfo> services,
+        CancellationToken ct)
+    {
+        var findings = new List<ValidationFinding>();
+
+        foreach (var source in services.Where(service => !string.IsNullOrWhiteSpace(service.ContainerId)))
+        {
+            foreach (var dependency in source.DependsOn)
+            {
+                var target = services.FirstOrDefault(candidate => string.Equals(candidate.Name, dependency, StringComparison.OrdinalIgnoreCase));
+                if (target is null)
+                {
+                    findings.Add(new ValidationFinding
+                    {
+                        Rule = "missing_dependency",
+                        Severity = Severity.Error,
+                        Service = source.Name,
+                        Message = $"Dependency '{dependency}' is not present in the discovered stack.",
+                        Remediation = "Verify compose dependency declarations.",
+                    });
+                    continue;
+                }
+
+                foreach (var port in ToolAnalysisHelpers.ExtractTargetPorts(target).Take(1))
+                {
+                    var connectivity = await docker.CheckConnectivityAsync(source.ContainerId!, target.Name, port, ct);
+                    if (connectivity.Status != ConnectivityStatus.Reachable)
+                    {
+                        findings.Add(new ValidationFinding
+                        {
+                            Rule = "dependency_connectivity",
+                            Severity = Severity.Error,
+                            Service = source.Name,
+                            Message = $"Dependency '{target.Name}:{port}' is not reachable ({connectivity.Status}).",
+                            Remediation = "Check shared networks, target ports, and service startup order.",
+                        });
+                    }
+                }
+            }
+        }
+
+        return findings;
     }
 }

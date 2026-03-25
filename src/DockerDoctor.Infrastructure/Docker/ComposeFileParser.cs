@@ -51,6 +51,7 @@ public class ComposeFileParser
             {
                 Image = GetScalarValue(serviceNode, "image"),
                 Build = GetBuildContext(serviceNode),
+                Restart = GetScalarValue(serviceNode, "restart"),
                 Ports = GetStringList(serviceNode, "ports"),
                 Environment = GetEnvironment(serviceNode),
                 Volumes = GetStringList(serviceNode, "volumes"),
@@ -234,6 +235,7 @@ public class ComposeServiceDefinition
 {
     public string? Image { get; set; }
     public string? Build { get; set; }
+    public string? Restart { get; set; }
     public List<string>? Ports { get; set; }
     public Dictionary<string, string>? Environment { get; set; }
     public List<string>? Volumes { get; set; }

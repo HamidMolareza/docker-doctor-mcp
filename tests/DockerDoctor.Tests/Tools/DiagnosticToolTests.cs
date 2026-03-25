@@ -1,6 +1,7 @@
 using DockerDoctor.Core.Abstractions;
 using DockerDoctor.Core.Enums;
 using DockerDoctor.Core.Models;
+using DockerDoctor.Infrastructure.Docker;
 using DockerDoctor.Mcp.Tools;
 using FluentAssertions;
 using Moq;
@@ -64,6 +65,16 @@ public sealed class DiagnosticToolTests
                 },
                 new ServiceInfo
                 {
+                    Name = "db",
+                    ContainerId = "svc-db",
+                    Image = "postgres:16",
+                    Status = "running",
+                    Health = HealthStatus.Healthy,
+                    Ports = ["5432/tcp"],
+                    Networks = ["demo_default"],
+                },
+                new ServiceInfo
+                {
                     Name = "worker",
                     ContainerId = "svc-worker",
                     Image = "demo-worker",
@@ -73,6 +84,25 @@ public sealed class DiagnosticToolTests
                 },
             ]);
 
+        docker.Setup(access => access.GetContainerLogsAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["2026-03-25T10:00:00Z ERROR connection refused"]);
+        docker.Setup(access => access.CheckConnectivityAsync("svc-api", "db", 5432, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ConnectivityResult
+            {
+                SourceService = "api",
+                TargetService = "db",
+                TargetPort = 5432,
+                Status = ConnectivityStatus.TcpRefused,
+            });
+        docker.Setup(access => access.HttpProbeAsync("http://localhost:8080/", "GET", null, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HttpProbeResult
+            {
+                Service = "api",
+                Method = "GET",
+                Url = "http://localhost:8080/",
+                Error = "Connection refused",
+            });
+
         var tool = new StackValidateTool();
 
         var response = await tool.ExecuteAsync(TestResponseFactory.Create(), docker.Object, "demo", CancellationToken.None);
@@ -81,7 +111,130 @@ public sealed class DiagnosticToolTests
         response.Data!.Valid.Should().BeFalse();
         response.Data.Findings.Should().Contain(finding => finding.Rule == "service_health" && finding.Service == "api");
         response.Data.Findings.Should().Contain(finding => finding.Rule == "missing_healthcheck" && finding.Service == "worker");
-        response.Data.Findings.Should().Contain(finding => finding.Rule == "missing_dependency" && finding.Service == "api");
+        response.Data.Findings.Should().Contain(finding => finding.Rule == "dependency_connectivity" && finding.Service == "api");
         response.Data.Findings.Should().Contain(finding => finding.Rule == "port_conflict");
+        response.Data.Findings.Should().Contain(finding => finding.Rule == "recent_errors" && finding.Service == "api");
+        response.Data.Findings.Should().Contain(finding => finding.Rule == "http_probe");
+    }
+
+    [Fact]
+    public async Task StackHttpProbeTool_ForwardsOptionalHeadersAndMethod()
+    {
+        var docker = new Mock<IDockerAccessLayer>();
+        docker.Setup(access => access.HttpProbeAsync("http://localhost:8080/health", "HEAD", "app.local", "https://example.com", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HttpProbeResult
+            {
+                Service = "localhost",
+                Method = "HEAD",
+                Url = "http://localhost:8080/health",
+                HostHeader = "app.local",
+                OriginHeader = "https://example.com",
+                StatusCode = 200,
+                Interpretation = "Application responded successfully.",
+            });
+
+        var tool = new StackHttpProbeTool();
+
+        var response = await tool.ExecuteAsync(
+            TestResponseFactory.Create(),
+            docker.Object,
+            "http://localhost:8080/health",
+            "HEAD",
+            "app.local",
+            "https://example.com",
+            CancellationToken.None);
+
+        response.Data.Should().NotBeNull();
+        response.Data!.Method.Should().Be("HEAD");
+        response.Data.HostHeader.Should().Be("app.local");
+        response.Data.OriginHeader.Should().Be("https://example.com");
+    }
+
+    [Fact]
+    public async Task StackFixSuggestionsTool_IncludesConnectivityDrivenSuggestion()
+    {
+        var docker = new Mock<IDockerAccessLayer>();
+        var adapters = Array.Empty<IDomainAdapter>();
+
+        docker.Setup(access => access.GetServicesAsync("demo", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new ServiceInfo
+                {
+                    Name = "api",
+                    ContainerId = "svc-api",
+                    Image = "demo-api",
+                    Status = "running",
+                    Health = HealthStatus.Healthy,
+                    DependsOn = ["db"],
+                },
+                new ServiceInfo
+                {
+                    Name = "db",
+                    ContainerId = "svc-db",
+                    Image = "postgres:16",
+                    Status = "running",
+                    Health = HealthStatus.Healthy,
+                    Ports = ["5432/tcp"],
+                },
+            ]);
+        docker.Setup(access => access.GetHealthSummaryAsync("demo", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HealthSummary());
+        docker.Setup(access => access.GetContainerLogsAsync(It.IsAny<string>(), 120, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        docker.Setup(access => access.CheckConnectivityAsync("svc-api", "db", 5432, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ConnectivityResult
+            {
+                SourceService = "api",
+                TargetService = "db",
+                TargetPort = 5432,
+                Status = ConnectivityStatus.TcpRefused,
+            });
+
+        var tool = new StackFixSuggestionsTool();
+
+        var response = await tool.ExecuteAsync(TestResponseFactory.Create(), docker.Object, adapters, "demo", CancellationToken.None);
+
+        response.Data.Should().NotBeNull();
+        response.Data.Should().Contain(suggestion => suggestion.Category == "dependency_connectivity");
+        response.Data!.Should().Contain(suggestion => suggestion.Confidence == "high");
+    }
+
+    [Fact]
+    public async Task StackConfigSummaryTool_ReturnsRestartPolicyAndHealthcheckData()
+    {
+        var composeFile = Path.Combine(Path.GetTempPath(), $"docker-doctor-config-{Guid.NewGuid():N}.yml");
+        File.WriteAllText(
+            composeFile,
+            """
+            services:
+              web:
+                image: nginx:latest
+                restart: always
+                ports:
+                  - "8080:80"
+                healthcheck:
+                  test: ["CMD", "curl", "-f", "http://localhost"]
+            """);
+
+        try
+        {
+            var tool = new StackConfigSummaryTool();
+
+            var response = await tool.ExecuteAsync(
+                TestResponseFactory.Create(),
+                new ComposeFileParser(),
+                composeFile,
+                CancellationToken.None);
+
+            response.Data.Should().NotBeNull();
+            response.Data!.Services.Should().ContainSingle();
+            response.Data.Services[0].RestartPolicy.Should().Be("always");
+            response.Data.Services[0].HasHealthcheck.Should().BeTrue();
+        }
+        finally
+        {
+            File.Delete(composeFile);
+        }
     }
 }

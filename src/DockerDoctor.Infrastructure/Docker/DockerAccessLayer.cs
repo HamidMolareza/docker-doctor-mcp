@@ -39,13 +39,14 @@ public class DockerAccessLayer : IDockerAccessLayer
 
     public async Task<HostSummary> GetHostSummaryAsync(CancellationToken ct = default)
     {
+        var composeVersionTask = TryGetComposeVersionAsync(ct);
         var infoTask = _client.System.GetSystemInfoAsync(ct);
         var imagesTask = _client.Images.ListImagesAsync(new ImagesListParameters { All = true }, ct);
         var networksTask = _client.Networks.ListNetworksAsync(new NetworksListParameters(), ct);
         var volumesTask = _client.Volumes.ListAsync(new VolumesListParameters(), ct);
         var containersTask = _client.Containers.ListContainersAsync(new ContainersListParameters { All = true }, ct);
 
-        await Task.WhenAll(infoTask, imagesTask, networksTask, volumesTask, containersTask);
+        await Task.WhenAll(infoTask, imagesTask, networksTask, volumesTask, containersTask, composeVersionTask);
 
         var info = await infoTask;
         var images = await imagesTask;
@@ -57,8 +58,9 @@ public class DockerAccessLayer : IDockerAccessLayer
 
         return new HostSummary
         {
+            DaemonAvailable = true,
             DockerVersion = info.ServerVersion ?? string.Empty,
-            ComposeVersion = null,
+            ComposeVersion = await composeVersionTask,
             Os = info.OperatingSystem ?? info.OSVersion ?? info.OSType ?? string.Empty,
             Architecture = info.Architecture ?? string.Empty,
             TotalContainers = ToInt(info.Containers),
@@ -146,10 +148,13 @@ public class DockerAccessLayer : IDockerAccessLayer
             Services = services.Select(service => new ServiceHealthEntry
             {
                 Name = service.Name,
+                RunningState = service.Status,
                 Status = service.Health,
+                Classification = ClassifyServiceHealth(service),
                 RestartCount = service.RestartCount,
                 ExitCode = service.LastExitCode,
                 LastStarted = service.LastStarted?.UtcDateTime,
+                Ports = service.Ports,
             }).ToList(),
             Issues = issues,
             SuspectedFailingServices = suspectedFailingServices,
@@ -211,6 +216,9 @@ public class DockerAccessLayer : IDockerAccessLayer
                 TargetService = targetHost,
                 TargetPort = targetPort,
                 Status = ConnectivityStatus.DnsFailure,
+                Resolves = false,
+                TcpReachable = false,
+                LikelyLayer = "dns",
                 Detail = resolution.Detail,
             };
         }
@@ -230,6 +238,10 @@ public class DockerAccessLayer : IDockerAccessLayer
                 TargetService = targetHost,
                 TargetPort = targetPort,
                 Status = ConnectivityStatus.Reachable,
+                Resolves = true,
+                TargetIp = resolution.Address.ToString(),
+                TcpReachable = true,
+                LikelyLayer = "tcp",
                 LatencyMs = stopwatch.Elapsed.TotalMilliseconds,
                 Detail = resolution.Detail,
             };
@@ -242,6 +254,10 @@ public class DockerAccessLayer : IDockerAccessLayer
                 TargetService = targetHost,
                 TargetPort = targetPort,
                 Status = ConnectivityStatus.TcpTimeout,
+                Resolves = true,
+                TargetIp = resolution.Address.ToString(),
+                TcpReachable = false,
+                LikelyLayer = "tcp",
                 Detail = $"{resolution.Detail}; TCP probe timed out after {ConnectivityTimeout.TotalSeconds:0} seconds.",
             };
         }
@@ -253,7 +269,26 @@ public class DockerAccessLayer : IDockerAccessLayer
                 TargetService = targetHost,
                 TargetPort = targetPort,
                 Status = ConnectivityStatus.TcpRefused,
+                Resolves = true,
+                TargetIp = resolution.Address.ToString(),
+                TcpReachable = false,
+                LikelyLayer = "tcp",
                 Detail = $"{resolution.Detail}; target refused the TCP connection.",
+            };
+        }
+        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.HostUnreachable)
+        {
+            return new ConnectivityResult
+            {
+                SourceService = ResolveSourceServiceName(sourceInspection),
+                TargetService = targetHost,
+                TargetPort = targetPort,
+                Status = ConnectivityStatus.HostUnreachable,
+                Resolves = true,
+                TargetIp = resolution.Address.ToString(),
+                TcpReachable = false,
+                LikelyLayer = "network",
+                Detail = $"{resolution.Detail}; host was unreachable: {ex.Message}",
             };
         }
         catch (SocketException ex)
@@ -264,12 +299,21 @@ public class DockerAccessLayer : IDockerAccessLayer
                 TargetService = targetHost,
                 TargetPort = targetPort,
                 Status = ConnectivityStatus.Unknown,
+                Resolves = true,
+                TargetIp = resolution.Address.ToString(),
+                TcpReachable = false,
+                LikelyLayer = "network",
                 Detail = $"{resolution.Detail}; socket probe failed: {ex.Message}",
             };
         }
     }
 
-    public async Task<HttpProbeResult> HttpProbeAsync(string url, CancellationToken ct = default)
+    public async Task<HttpProbeResult> HttpProbeAsync(
+        string url,
+        string method = "GET",
+        string? hostHeader = null,
+        string? originHeader = null,
+        CancellationToken ct = default)
     {
         var requestUri = new Uri(url, UriKind.Absolute);
         using var handler = new HttpClientHandler
@@ -285,14 +329,28 @@ public class DockerAccessLayer : IDockerAccessLayer
 
         try
         {
-            using var response = await client.GetAsync(requestUri, ct);
+            using var request = new HttpRequestMessage(new HttpMethod(method), requestUri);
+            if (!string.IsNullOrWhiteSpace(hostHeader))
+            {
+                request.Headers.Host = hostHeader;
+            }
+
+            if (!string.IsNullOrWhiteSpace(originHeader))
+            {
+                request.Headers.TryAddWithoutValidation("Origin", originHeader);
+            }
+
+            using var response = await client.SendAsync(request, ct);
             var body = await response.Content.ReadAsStringAsync(ct);
             stopwatch.Stop();
 
             return new HttpProbeResult
             {
                 Service = requestUri.Host,
+                Method = method.ToUpperInvariant(),
                 Url = requestUri.ToString(),
+                HostHeader = hostHeader,
+                OriginHeader = originHeader,
                 StatusCode = (int)response.StatusCode,
                 ResponseTimeMs = stopwatch.Elapsed.TotalMilliseconds,
                 BodyPreview = string.IsNullOrWhiteSpace(body)
@@ -307,6 +365,7 @@ public class DockerAccessLayer : IDockerAccessLayer
                         StringComparer.OrdinalIgnoreCase),
                 Error = response.IsSuccessStatusCode ? null : $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}",
                 TlsValid = requestUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ? true : null,
+                Interpretation = InterpretHttpResponse((int)response.StatusCode, response.ReasonPhrase, body, originHeader),
             };
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
@@ -316,12 +375,18 @@ public class DockerAccessLayer : IDockerAccessLayer
             return new HttpProbeResult
             {
                 Service = requestUri.Host,
+                Method = method.ToUpperInvariant(),
                 Url = requestUri.ToString(),
+                HostHeader = hostHeader,
+                OriginHeader = originHeader,
                 ResponseTimeMs = stopwatch.Elapsed.TotalMilliseconds,
                 Error = ex is TaskCanceledException && !ct.IsCancellationRequested
                     ? $"HTTP probe timed out after {HttpProbeTimeout.TotalSeconds:0} seconds"
                     : ex.Message,
                 TlsValid = requestUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ? false : null,
+                Interpretation = ex is TaskCanceledException && !ct.IsCancellationRequested
+                    ? "Request timed out before the application responded."
+                    : "Transport-level HTTP request failure.",
             };
         }
     }
@@ -742,6 +807,97 @@ public class DockerAccessLayer : IDockerAccessLayer
     private static int ToInt(long value) => value > int.MaxValue ? int.MaxValue : (int)value;
 
     private static int? ToNullableInt(long value) => value > int.MaxValue ? int.MaxValue : (int)value;
+
+    private static string ClassifyServiceHealth(CoreServiceInfo service)
+    {
+        if (service.Health is HealthStatus.Restarting || service.RestartCount >= 3)
+        {
+            return "crash-looping";
+        }
+
+        return service.Health switch
+        {
+            HealthStatus.Healthy => "healthy",
+            HealthStatus.Unhealthy or HealthStatus.Exited => "unhealthy",
+            HealthStatus.Starting => "degraded",
+            HealthStatus.NoHealthcheck => "partially-available",
+            _ => "unknown",
+        };
+    }
+
+    private static string? InterpretHttpResponse(int statusCode, string? reasonPhrase, string body, string? originHeader)
+    {
+        if (statusCode is >= 200 and < 300)
+        {
+            return "Application responded successfully.";
+        }
+
+        if (statusCode is 401 or 403)
+        {
+            return "Application is reachable but requires authentication or rejects the request by policy.";
+        }
+
+        if (statusCode == 404)
+        {
+            return "Endpoint is reachable but the requested route was not found.";
+        }
+
+        if (statusCode is >= 300 and < 400)
+        {
+            return "Application returned a redirect; verify base URL and reverse-proxy configuration.";
+        }
+
+        if (statusCode is >= 500)
+        {
+            return "Application reached an internal error or an upstream dependency failed.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(originHeader)
+            && body.Contains("origin", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Application may be rejecting the supplied Origin header.";
+        }
+
+        return $"HTTP {statusCode} {reasonPhrase}".Trim();
+    }
+
+    private static async Task<string?> TryGetComposeVersionAsync(CancellationToken ct)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "docker",
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        startInfo.ArgumentList.Add("compose");
+        startInfo.ArgumentList.Add("version");
+        startInfo.ArgumentList.Add("--short");
+
+        try
+        {
+            using var process = Process.Start(startInfo);
+            if (process is null)
+            {
+                return null;
+            }
+
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
+            var stderrTask = process.StandardError.ReadToEndAsync(ct);
+            await process.WaitForExitAsync(ct);
+
+            var stdout = (await stdoutTask).Trim();
+            _ = await stderrTask;
+
+            return process.ExitCode == 0 && !string.IsNullOrWhiteSpace(stdout)
+                ? stdout
+                : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     private async Task<(IPAddress? Address, string Detail)> ResolveTargetAddressAsync(
         string targetHost,

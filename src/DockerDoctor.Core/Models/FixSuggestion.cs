@@ -23,6 +23,9 @@ public class FixSuggestion
     [JsonPropertyName("summary")]
     public string Summary { get; init; } = "";
 
+    [JsonPropertyName("confidence")]
+    public string? Confidence { get; init; }
+
     [JsonPropertyName("evidence")]
     public List<string> Evidence { get; init; } = [];
 

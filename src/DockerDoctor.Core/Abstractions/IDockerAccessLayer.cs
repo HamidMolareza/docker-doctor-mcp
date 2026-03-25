@@ -24,7 +24,12 @@ public interface IDockerAccessLayer
         int targetPort,
         CancellationToken ct = default);
 
-    Task<HttpProbeResult> HttpProbeAsync(string url, CancellationToken ct = default);
+    Task<HttpProbeResult> HttpProbeAsync(
+        string url,
+        string method = "GET",
+        string? hostHeader = null,
+        string? originHeader = null,
+        CancellationToken ct = default);
 
     Task<RecreateResult> RecreateServiceAsync(
         string projectName,

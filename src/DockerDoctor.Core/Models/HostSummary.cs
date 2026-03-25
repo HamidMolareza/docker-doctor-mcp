@@ -7,6 +7,9 @@ namespace DockerDoctor.Core.Models;
 /// </summary>
 public class HostSummary
 {
+    [JsonPropertyName("daemon_available")]
+    public bool DaemonAvailable { get; init; } = true;
+
     [JsonPropertyName("docker_version")]
     public string DockerVersion { get; init; } = "";
 

@@ -16,17 +16,22 @@ public sealed class StackHttpProbeTool
         DockerDoctorResponseFactory responses,
         IDockerAccessLayer docker,
         [Description("Full URL to probe (e.g., http://localhost:8080/health)")] string url,
+        [Description("Optional HTTP method. Defaults to GET.")] string method = "GET",
+        [Description("Optional Host header override.")] string? hostHeader = null,
+        [Description("Optional Origin header override.")] string? originHeader = null,
         CancellationToken ct = default)
     {
         var stopwatch = Stopwatch.StartNew();
-        var result = await docker.HttpProbeAsync(url, ct);
+        var result = await docker.HttpProbeAsync(url, method, hostHeader, originHeader, ct);
         stopwatch.Stop();
 
         return responses.Success(
             "stack_http_probe",
             result,
             stopwatch.ElapsedMilliseconds,
-            evidence: result.Error is null ? [] : [$"Probe error: {result.Error}"],
+            evidence: result.Error is null
+                ? (result.Interpretation is null ? [] : [$"Interpretation: {result.Interpretation}"])
+                : [$"Probe error: {result.Error}"],
             suggestions: ["Compare probe output with container health and proxy configuration."],
             rawEquivalentTokens: 150);
     }

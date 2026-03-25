@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.ComponentModel;
 using DockerDoctor.Core.Abstractions;
+using DockerDoctor.Core.Enums;
 using DockerDoctor.Core.Models;
 using DockerDoctor.Mcp.Middleware;
 using ModelContextProtocol.Server;
@@ -73,6 +74,22 @@ public sealed class StackValidateTool
                     Remediation = "Verify compose service names and dependency declarations.",
                 });
             }
+
+            if (service.ContainerId is not null)
+            {
+                var logs = await docker.GetContainerLogsAsync(service.ContainerId, 80, ct);
+                foreach (var cluster in ToolAnalysisHelpers.ClusterErrorLines(logs).Take(1))
+                {
+                    findings.Add(new ValidationFinding
+                    {
+                        Rule = "recent_errors",
+                        Severity = cluster.Severity,
+                        Service = service.Name,
+                        Message = $"Recent error pattern detected: {cluster.Pattern}",
+                        Remediation = "Inspect recent container logs before retrying the service.",
+                    });
+                }
+            }
         }
 
         var duplicatedPorts = services
@@ -89,6 +106,75 @@ public sealed class StackValidateTool
                 Message = $"Published port {duplicatedPort.Key} is claimed by multiple services.",
                 Remediation = "Adjust host port mappings to avoid collisions.",
             });
+        }
+
+        foreach (var source in services.Where(service => !string.IsNullOrWhiteSpace(service.ContainerId)))
+        {
+            foreach (var dependency in source.DependsOn)
+            {
+                var target = services.FirstOrDefault(candidate => string.Equals(candidate.Name, dependency, StringComparison.OrdinalIgnoreCase));
+                if (target is null)
+                {
+                    continue;
+                }
+
+                foreach (var port in ToolAnalysisHelpers.ExtractTargetPorts(target).Take(1))
+                {
+                    var connectivity = await docker.CheckConnectivityAsync(source.ContainerId!, target.Name, port, ct);
+                    if (connectivity.Status != ConnectivityStatus.Reachable)
+                    {
+                        findings.Add(new ValidationFinding
+                        {
+                            Rule = "dependency_connectivity",
+                            Severity = Severity.Error,
+                            Service = source.Name,
+                            Message = $"Dependency '{target.Name}:{port}' is not reachable ({connectivity.Status}).",
+                            Remediation = "Verify shared networks, service names, and exposed ports.",
+                        });
+                    }
+                }
+            }
+        }
+
+        foreach (var service in services.Where(ToolAnalysisHelpers.IsLikelyHttpService))
+        {
+            foreach (var port in ToolAnalysisHelpers.ExtractLikelyHttpPorts(service).Take(1))
+            {
+                var probe = await docker.HttpProbeAsync($"http://localhost:{port}/", ct: ct);
+                if (probe is null)
+                {
+                    findings.Add(new ValidationFinding
+                    {
+                        Rule = "http_probe",
+                        Severity = Severity.Warning,
+                        Service = service.Name,
+                        Message = $"HTTP probe on port {port} did not return a result.",
+                        Remediation = "Confirm the service is bound to the expected published port and path.",
+                    });
+                }
+                else if (probe.Error is not null)
+                {
+                    findings.Add(new ValidationFinding
+                    {
+                        Rule = "http_probe",
+                        Severity = Severity.Warning,
+                        Service = service.Name,
+                        Message = $"HTTP probe on port {port} failed: {probe.Error}",
+                        Remediation = "Confirm the service is bound to the expected published port and path.",
+                    });
+                }
+                else if (probe.StatusCode is >= 500)
+                {
+                    findings.Add(new ValidationFinding
+                    {
+                        Rule = "http_probe",
+                        Severity = Severity.Error,
+                        Service = service.Name,
+                        Message = $"HTTP probe on port {port} returned {probe.StatusCode}.",
+                        Remediation = "Review application logs or upstream dependencies causing server errors.",
+                    });
+                }
+            }
         }
 
         var hasBlockingIssues = findings.Any(finding => finding.Severity >= DockerDoctor.Core.Enums.Severity.Error);

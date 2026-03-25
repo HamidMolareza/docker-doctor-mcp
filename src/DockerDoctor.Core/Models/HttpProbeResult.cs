@@ -10,8 +10,17 @@ public class HttpProbeResult
     [JsonPropertyName("service")]
     public string Service { get; init; } = "";
 
+    [JsonPropertyName("method")]
+    public string Method { get; init; } = "GET";
+
     [JsonPropertyName("url")]
     public string Url { get; init; } = "";
+
+    [JsonPropertyName("host_header")]
+    public string? HostHeader { get; init; }
+
+    [JsonPropertyName("origin_header")]
+    public string? OriginHeader { get; init; }
 
     [JsonPropertyName("status_code")]
     public int? StatusCode { get; init; }
@@ -30,4 +39,7 @@ public class HttpProbeResult
 
     [JsonPropertyName("tls_valid")]
     public bool? TlsValid { get; init; }
+
+    [JsonPropertyName("interpretation")]
+    public string? Interpretation { get; init; }
 }
