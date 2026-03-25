@@ -97,6 +97,7 @@ public sealed class DockerDoctorResponseFactoryTests
         {
             using var loggerFactory = LoggerFactory.Create(builder =>
             {
+                builder.ClearProviders();
                 builder.AddProvider(new DockerDoctor.Mcp.Logging.ErrorFileLoggerProvider(errorLogPath));
             });
 
@@ -128,6 +129,7 @@ public sealed class DockerDoctorResponseFactoryTests
         {
             using var loggerFactory = LoggerFactory.Create(builder =>
             {
+                builder.ClearProviders();
                 builder.SetMinimumLevel(LogLevel.Debug);
                 builder.AddProvider(new DockerDoctor.Mcp.Logging.ErrorFileLoggerProvider(errorLogPath, LogLevel.Debug));
             });

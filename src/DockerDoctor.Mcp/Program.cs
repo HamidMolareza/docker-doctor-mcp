@@ -28,6 +28,7 @@ try
     builder.Services.AddSingleton(logOptions);
     builder.Services.AddSingleton<AuditLogWriter>();
     builder.Services.AddSingleton(bootstrapLogger);
+    builder.Logging.ClearProviders();
 
     if (logOptions.DebugMode)
     {

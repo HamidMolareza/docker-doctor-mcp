@@ -1,78 +1,55 @@
 using Microsoft.Extensions.Logging;
+using Serilog;
+using Serilog.Extensions.Logging;
+using Serilog.Events;
 
 namespace DockerDoctor.Mcp.Logging;
 
 public sealed class ErrorFileLoggerProvider : ILoggerProvider
 {
-    private readonly string? _path;
-    private readonly LogLevel _minimumLevel;
+    private readonly SerilogLoggerProvider _innerProvider;
 
     public ErrorFileLoggerProvider(string? path, LogLevel minimumLevel = LogLevel.Warning)
     {
-        _path = path;
-        _minimumLevel = minimumLevel;
+        var logger = CreateLogger(path, minimumLevel);
+        _innerProvider = new SerilogLoggerProvider(logger, dispose: true);
     }
 
-    public ILogger CreateLogger(string categoryName) => new ErrorFileLogger(categoryName, _path, _minimumLevel);
+    public Microsoft.Extensions.Logging.ILogger CreateLogger(string categoryName) => _innerProvider.CreateLogger(categoryName);
 
     public void Dispose()
     {
+        _innerProvider.Dispose();
     }
 
-    private sealed class ErrorFileLogger : ILogger
+    private static Serilog.ILogger CreateLogger(string? path, LogLevel minimumLevel)
     {
-        private readonly string _categoryName;
-        private readonly string? _path;
-        private readonly LogLevel _minimumLevel;
+        var configuration = new LoggerConfiguration()
+            .MinimumLevel.Is(ToSerilogLevel(minimumLevel));
 
-        public ErrorFileLogger(string categoryName, string? path, LogLevel minimumLevel)
+        if (!string.IsNullOrWhiteSpace(path))
         {
-            _categoryName = categoryName;
-            _path = path;
-            _minimumLevel = minimumLevel;
+            configuration = configuration.WriteTo.File(
+                new SerilogLogEventFormatter(),
+                path,
+                restrictedToMinimumLevel: ToSerilogLevel(minimumLevel),
+                shared: true);
         }
 
-        public IDisposable BeginScope<TState>(TState state)
-            where TState : notnull => NullScope.Instance;
+        return configuration.CreateLogger();
+    }
 
-        public bool IsEnabled(LogLevel logLevel) =>
-            !string.IsNullOrWhiteSpace(_path) && logLevel >= _minimumLevel;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
+    private static LogEventLevel ToSerilogLevel(LogLevel level)
+    {
+        return level switch
         {
-            if (!IsEnabled(logLevel))
-            {
-                return;
-            }
-
-            JsonLineFileWriter.Append(
-                _path,
-                new
-                {
-                    timestamp_utc = DateTime.UtcNow,
-                    level = logLevel.ToString(),
-                    category = _categoryName,
-                    event_id = eventId.Id,
-                    event_name = eventId.Name,
-                    message = formatter(state, exception),
-                    exception_type = exception?.GetType().FullName,
-                    exception_message = exception?.Message,
-                    stack_trace = exception?.StackTrace,
-                });
-        }
-
-        private sealed class NullScope : IDisposable
-        {
-            public static readonly NullScope Instance = new();
-
-            public void Dispose()
-            {
-            }
-        }
+            LogLevel.Trace => LogEventLevel.Verbose,
+            LogLevel.Debug => LogEventLevel.Debug,
+            LogLevel.Information => LogEventLevel.Information,
+            LogLevel.Warning => LogEventLevel.Warning,
+            LogLevel.Error => LogEventLevel.Error,
+            LogLevel.Critical => LogEventLevel.Fatal,
+            _ => LogEventLevel.Information,
+        };
     }
 }
