@@ -6,7 +6,7 @@ namespace DockerDoctor.Tests.Middleware;
 public sealed class BootstrapLogWriterTests
 {
     [Fact]
-    public void WriteLifecycle_WritesAuditEntry_AndErrorEntryInDebugMode()
+    public void WriteLifecycle_WritesAuditEntry_Only()
     {
         var auditLogPath = Path.Combine(Path.GetTempPath(), $"docker-doctor-bootstrap-audit-{Guid.NewGuid():N}.jsonl");
         var errorLogPath = Path.Combine(Path.GetTempPath(), $"docker-doctor-bootstrap-error-{Guid.NewGuid():N}.jsonl");
@@ -23,7 +23,7 @@ public sealed class BootstrapLogWriterTests
 
             File.ReadAllText(auditLogPath).Should().Contain("\"event_type\":\"startup_lifecycle\"");
             File.ReadAllText(auditLogPath).Should().Contain("\"phase\":\"builder_created\"");
-            File.ReadAllText(errorLogPath).Should().Contain("\"event_type\":\"startup_lifecycle\"");
+            File.Exists(errorLogPath).Should().BeFalse();
         }
         finally
         {
@@ -50,11 +50,14 @@ public sealed class BootstrapLogWriterTests
 
         try
         {
-            writer.WriteFailure("build_host", new InvalidOperationException("broken startup"));
+            writer.WriteFailure("build_host", new InvalidOperationException("broken startup"), new { stage = "composition" });
 
             var contents = File.ReadAllText(errorLogPath);
             contents.Should().Contain("\"event_type\":\"startup_failure\"");
             contents.Should().Contain("\"phase\":\"build_host\"");
+            contents.Should().Contain("\"summary\":");
+            contents.Should().Contain("InvalidOperationException: broken startup");
+            contents.Should().Contain("\"detail\":\"{ stage = composition }\"");
             contents.Should().Contain("\"exception_message\":\"broken startup\"");
         }
         finally

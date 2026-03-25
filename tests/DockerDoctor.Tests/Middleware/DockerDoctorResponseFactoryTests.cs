@@ -104,7 +104,7 @@ public sealed class DockerDoctorResponseFactoryTests
     }
 
     [Fact]
-    public void ErrorFileLoggerProvider_WritesWarningAndErrorEntries()
+    public void ErrorFileLoggerProvider_WritesOnlyErrorEntries()
     {
         var errorLogPath = Path.Combine(Path.GetTempPath(), $"docker-doctor-error-{Guid.NewGuid():N}.jsonl");
 
@@ -121,10 +121,10 @@ public sealed class DockerDoctorResponseFactoryTests
             logger.LogError(new InvalidOperationException("boom"), "error message");
 
             var contents = File.ReadAllText(errorLogPath);
-            contents.Should().Contain("\"level\":\"Warning\"");
-            contents.Should().Contain("\"message\":\"warning message\"");
             contents.Should().Contain("\"level\":\"Error\"");
+            contents.Should().Contain("\"message\":\"error message\"");
             contents.Should().Contain("\"exception_message\":\"boom\"");
+            contents.Should().NotContain("warning message");
         }
         finally
         {
@@ -136,7 +136,7 @@ public sealed class DockerDoctorResponseFactoryTests
     }
 
     [Fact]
-    public void ErrorFileLoggerProvider_WritesDebugEntries_WhenConfigured()
+    public void ErrorFileLoggerProvider_DoesNotWriteDebugEntries()
     {
         var errorLogPath = Path.Combine(Path.GetTempPath(), $"docker-doctor-error-debug-{Guid.NewGuid():N}.jsonl");
 
@@ -146,15 +146,17 @@ public sealed class DockerDoctorResponseFactoryTests
             {
                 builder.ClearProviders();
                 builder.SetMinimumLevel(LogLevel.Debug);
-                builder.AddProvider(new DockerDoctor.Mcp.Logging.ErrorFileLoggerProvider(errorLogPath, LogLevel.Debug));
+                builder.AddProvider(new DockerDoctor.Mcp.Logging.ErrorFileLoggerProvider(errorLogPath));
             });
 
             var logger = loggerFactory.CreateLogger("test");
             logger.LogDebug("debug message");
+            logger.LogError("error message");
 
             var contents = File.ReadAllText(errorLogPath);
-            contents.Should().Contain("\"level\":\"Debug\"");
-            contents.Should().Contain("\"message\":\"debug message\"");
+            contents.Should().Contain("\"level\":\"Error\"");
+            contents.Should().Contain("\"message\":\"error message\"");
+            contents.Should().NotContain("debug message");
         }
         finally
         {

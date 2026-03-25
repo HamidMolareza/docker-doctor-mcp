@@ -21,16 +21,12 @@ public sealed class BootstrapLogWriter
             details,
         };
 
-        if (_options.DebugMode)
-        {
-            JsonLineFileWriter.Append(_options.ErrorLogPath, entry);
-        }
-
         JsonLineFileWriter.Append(_options.AuditLogPath, entry);
     }
 
     public void WriteFailure(string phase, Exception exception, object? details = null)
     {
+        var detailSummary = details is null ? null : details.ToString();
         var entry = new
         {
             timestamp_utc = DateTime.UtcNow,
@@ -39,6 +35,8 @@ public sealed class BootstrapLogWriter
             pid = Environment.ProcessId,
             debug_mode = _options.DebugMode,
             details,
+            summary = $"Startup failure during '{phase}'. {exception.GetType().Name}: {exception.Message}",
+            detail = detailSummary,
             exception_type = exception.GetType().FullName,
             exception_message = exception.Message,
             stack_trace = exception.StackTrace,

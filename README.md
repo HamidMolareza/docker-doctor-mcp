@@ -114,9 +114,9 @@ env = {
 - File-based logging is implemented with Serilog sinks.
 - Audit logs are written as JSON Lines and include tool name, success/failure, and token metadata.
 - In debug mode, audit logs include the full redacted response payload, evidence, suggestions, and metadata.
-- Error logs are written as JSON Lines and capture warning/error/critical events, including unhandled exceptions.
-- In debug mode, the error log also captures debug-level diagnostic messages for startup and Docker access operations.
-- Startup lifecycle phases such as `builder_created`, `services_registered`, `mcp_registered`, `host_built`, `run_starting`, and `startup_failure` are logged to help diagnose MCP handshake failures like `connection closed: initialize response`.
+- Error logs are written as JSON Lines and capture only error/critical failures, including unhandled exceptions and startup failures.
+- Error entries include a concise summary plus exception type, message, optional detail, and stack trace when available.
+- Startup lifecycle phases such as `builder_created`, `services_registered`, `mcp_registered`, `host_built`, and `run_starting` are written to the audit log, while `startup_failure` is written to both audit and error logs to help diagnose MCP handshake failures like `connection closed: initialize response`.
 
 ## Suggested Workflows
 

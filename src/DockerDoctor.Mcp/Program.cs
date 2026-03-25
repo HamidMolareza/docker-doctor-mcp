@@ -37,9 +37,7 @@ try
 
     if (!string.IsNullOrWhiteSpace(logOptions.ErrorLogPath))
     {
-        builder.Logging.AddProvider(new ErrorFileLoggerProvider(
-            logOptions.ErrorLogPath,
-            logOptions.DebugMode ? LogLevel.Debug : LogLevel.Warning));
+        builder.Logging.AddProvider(new ErrorFileLoggerProvider(logOptions.ErrorLogPath));
     }
 
     builder.Services.AddDockerDoctorInfrastructure();

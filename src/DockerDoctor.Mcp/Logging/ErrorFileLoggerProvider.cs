@@ -9,9 +9,9 @@ public sealed class ErrorFileLoggerProvider : ILoggerProvider
 {
     private readonly SerilogLoggerProvider _innerProvider;
 
-    public ErrorFileLoggerProvider(string? path, LogLevel minimumLevel = LogLevel.Warning)
+    public ErrorFileLoggerProvider(string? path)
     {
-        var logger = CreateLogger(path, minimumLevel);
+        var logger = CreateSerilogLogger(path);
         _innerProvider = new SerilogLoggerProvider(logger, dispose: true);
     }
 
@@ -22,34 +22,20 @@ public sealed class ErrorFileLoggerProvider : ILoggerProvider
         _innerProvider.Dispose();
     }
 
-    private static Serilog.ILogger CreateLogger(string? path, LogLevel minimumLevel)
+    private static Serilog.ILogger CreateSerilogLogger(string? path)
     {
         var configuration = new LoggerConfiguration()
-            .MinimumLevel.Is(ToSerilogLevel(minimumLevel));
+            .MinimumLevel.Error();
 
         if (!string.IsNullOrWhiteSpace(path))
         {
             configuration = configuration.WriteTo.File(
                 new SerilogLogEventFormatter(),
                 path,
-                restrictedToMinimumLevel: ToSerilogLevel(minimumLevel),
+                restrictedToMinimumLevel: LogEventLevel.Error,
                 shared: true);
         }
 
         return configuration.CreateLogger();
-    }
-
-    private static LogEventLevel ToSerilogLevel(LogLevel level)
-    {
-        return level switch
-        {
-            LogLevel.Trace => LogEventLevel.Verbose,
-            LogLevel.Debug => LogEventLevel.Debug,
-            LogLevel.Information => LogEventLevel.Information,
-            LogLevel.Warning => LogEventLevel.Warning,
-            LogLevel.Error => LogEventLevel.Error,
-            LogLevel.Critical => LogEventLevel.Fatal,
-            _ => LogEventLevel.Information,
-        };
     }
 }

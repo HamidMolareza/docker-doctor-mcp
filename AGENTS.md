@@ -30,7 +30,7 @@ dotnet test tests/DockerDoctor.Tests/DockerDoctor.Tests.csproj
 - all final responses should carry `secrets_redacted: true`
 - optional audit and error logs can be enabled with `DOCKER_DOCTOR_AUDIT_LOG_PATH` and `DOCKER_DOCTOR_ERROR_LOG_PATH`
 - optional debug mode can be enabled with `DOCKER_DOCTOR_DEBUG=true` to increase runtime and audit log verbosity
-- bootstrap startup phases and failures are logged specifically to help diagnose MCP initialization and handshake failures
+- bootstrap startup phases are written to the audit log and bootstrap failures are also written to the error log to help diagnose MCP initialization and handshake failures
 - file log sinks are implemented with Serilog; avoid adding console sinks that could interfere with stdio MCP traffic
 
 ## Tool Surface
