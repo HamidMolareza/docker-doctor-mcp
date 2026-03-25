@@ -30,6 +30,7 @@ dotnet test tests/DockerDoctor.Tests/DockerDoctor.Tests.csproj
 - all final responses should carry `secrets_redacted: true`
 - optional audit and error logs can be enabled with `DOCKER_DOCTOR_AUDIT_LOG_PATH` and `DOCKER_DOCTOR_ERROR_LOG_PATH`
 - optional debug mode can be enabled with `DOCKER_DOCTOR_DEBUG=true` to increase runtime and audit log verbosity
+- bootstrap startup phases and failures are logged specifically to help diagnose MCP initialization and handshake failures
 
 ## Tool Surface
 - Read-only tools: `docker_host_summary`, `stack_discover`, `stack_health_summary`, `stack_recent_errors`, `stack_connectivity_matrix`, `stack_http_probe`, `stack_config_summary`, `stack_validate`, `stack_fix_suggestions`

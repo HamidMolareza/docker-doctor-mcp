@@ -5,70 +5,104 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-var builder = Host.CreateApplicationBuilder(args);
-var logOptions = DockerDoctorLogOptions.FromConfiguration(builder.Configuration);
+var startupPhase = "bootstrap";
+BootstrapLogWriter? bootstrapLogger = null;
 
-builder.Services.AddSingleton(logOptions);
-builder.Services.AddSingleton<AuditLogWriter>();
-
-if (logOptions.DebugMode)
+try
 {
-    builder.Logging.SetMinimumLevel(LogLevel.Debug);
-}
+    var builder = Host.CreateApplicationBuilder(args);
+    var logOptions = DockerDoctorLogOptions.FromConfiguration(builder.Configuration);
+    bootstrapLogger = new BootstrapLogWriter(logOptions);
 
-if (!string.IsNullOrWhiteSpace(logOptions.ErrorLogPath))
-{
-    builder.Logging.AddProvider(new ErrorFileLoggerProvider(
-        logOptions.ErrorLogPath,
-        logOptions.DebugMode ? LogLevel.Debug : LogLevel.Warning));
-}
+    bootstrapLogger.WriteLifecycle(
+        "builder_created",
+        new
+        {
+            args,
+            current_directory = Environment.CurrentDirectory,
+            audit_log_path = logOptions.AuditLogPath,
+            error_log_path = logOptions.ErrorLogPath,
+        });
 
-builder.Services.AddDockerDoctorInfrastructure();
-builder.Services.AddSingleton<SecretRedactionMiddleware>();
-builder.Services.AddSingleton<DockerDoctorResponseFactory>();
+    startupPhase = "configure_services";
+    builder.Services.AddSingleton(logOptions);
+    builder.Services.AddSingleton<AuditLogWriter>();
+    builder.Services.AddSingleton(bootstrapLogger);
 
-builder.Services
-    .AddMcpServer()
-    .WithStdioServerTransport()
-    .WithToolsFromAssembly(typeof(Program).Assembly);
-
-var app = builder.Build();
-var startupLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("DockerDoctor.Startup");
-var auditLogWriter = app.Services.GetRequiredService<AuditLogWriter>();
-
-AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
-{
-    if (eventArgs.ExceptionObject is Exception ex)
+    if (logOptions.DebugMode)
     {
-        startupLogger.LogCritical(ex, "Unhandled application exception. Terminating={IsTerminating}", eventArgs.IsTerminating);
+        builder.Logging.SetMinimumLevel(LogLevel.Debug);
     }
-    else
+
+    if (!string.IsNullOrWhiteSpace(logOptions.ErrorLogPath))
     {
-        startupLogger.LogCritical("Unhandled application exception. Terminating={IsTerminating}", eventArgs.IsTerminating);
+        builder.Logging.AddProvider(new ErrorFileLoggerProvider(
+            logOptions.ErrorLogPath,
+            logOptions.DebugMode ? LogLevel.Debug : LogLevel.Warning));
     }
-};
 
-TaskScheduler.UnobservedTaskException += (_, eventArgs) =>
-{
-    startupLogger.LogError(eventArgs.Exception, "Unobserved task exception");
-    eventArgs.SetObserved();
-};
+    builder.Services.AddDockerDoctorInfrastructure();
+    builder.Services.AddSingleton<SecretRedactionMiddleware>();
+    builder.Services.AddSingleton<DockerDoctorResponseFactory>();
 
-auditLogWriter.WriteLifecycle(
-    "server_start",
-    new
+    bootstrapLogger.WriteLifecycle("services_registered");
+
+    startupPhase = "register_mcp";
+    builder.Services
+        .AddMcpServer()
+        .WithStdioServerTransport()
+        .WithToolsFromAssembly(typeof(Program).Assembly);
+
+    bootstrapLogger.WriteLifecycle("mcp_registered", new { transport = "stdio" });
+
+    startupPhase = "build_host";
+    var app = builder.Build();
+    var startupLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("DockerDoctor.Startup");
+    var auditLogWriter = app.Services.GetRequiredService<AuditLogWriter>();
+
+    AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
     {
-        audit_log_path = logOptions.AuditLogPath,
-        error_log_path = logOptions.ErrorLogPath,
-        debug_mode = logOptions.DebugMode,
-    });
+        if (eventArgs.ExceptionObject is Exception ex)
+        {
+            startupLogger.LogCritical(ex, "Unhandled application exception. Terminating={IsTerminating}", eventArgs.IsTerminating);
+        }
+        else
+        {
+            startupLogger.LogCritical("Unhandled application exception. Terminating={IsTerminating}", eventArgs.IsTerminating);
+        }
+    };
 
-if (logOptions.DebugMode)
-{
-    startupLogger.LogDebug(
-        "Docker Doctor debug mode enabled. AuditLogPath={AuditLogPath}, ErrorLogPath={ErrorLogPath}",
-        logOptions.AuditLogPath,
-        logOptions.ErrorLogPath);
+    TaskScheduler.UnobservedTaskException += (_, eventArgs) =>
+    {
+        startupLogger.LogError(eventArgs.Exception, "Unobserved task exception");
+        eventArgs.SetObserved();
+    };
+
+    bootstrapLogger.WriteLifecycle("host_built");
+    auditLogWriter.WriteLifecycle(
+        "server_start",
+        new
+        {
+            audit_log_path = logOptions.AuditLogPath,
+            error_log_path = logOptions.ErrorLogPath,
+            debug_mode = logOptions.DebugMode,
+        });
+
+    if (logOptions.DebugMode)
+    {
+        startupLogger.LogDebug(
+            "Docker Doctor debug mode enabled. AuditLogPath={AuditLogPath}, ErrorLogPath={ErrorLogPath}",
+            logOptions.AuditLogPath,
+            logOptions.ErrorLogPath);
+    }
+
+    startupPhase = "run_host";
+    bootstrapLogger.WriteLifecycle("run_starting");
+    await app.RunAsync();
+    bootstrapLogger.WriteLifecycle("run_completed");
 }
-
-await app.RunAsync();
+catch (Exception ex)
+{
+    bootstrapLogger?.WriteFailure(startupPhase, ex);
+    throw;
+}

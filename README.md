@@ -109,6 +109,7 @@ env = {
 - In debug mode, audit logs include the full redacted response payload, evidence, suggestions, and metadata.
 - Error logs are written as JSON Lines and capture warning/error/critical events, including unhandled exceptions.
 - In debug mode, the error log also captures debug-level diagnostic messages for startup and Docker access operations.
+- Startup lifecycle phases such as `builder_created`, `services_registered`, `mcp_registered`, `host_built`, `run_starting`, and `startup_failure` are logged to help diagnose MCP handshake failures like `connection closed: initialize response`.
 
 ## Project Structure
 
