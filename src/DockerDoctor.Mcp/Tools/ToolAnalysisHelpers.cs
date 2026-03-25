@@ -115,6 +115,30 @@ internal static partial class ToolAnalysisHelpers
         return clusters;
     }
 
+    public static List<TimelineEvent> ExtractTimelineEvents(string service, IEnumerable<string> lines, int perServiceLimit = 5)
+    {
+        return lines
+            .Select(ParseLogLine)
+            .Where(entry => entry.Timestamp.HasValue)
+            .Select(entry => new
+            {
+                Timestamp = entry.Timestamp!.Value,
+                Event = CreateTimelineEvent(service, entry.Message),
+            })
+            .Where(entry => entry.Event is not null)
+            .OrderByDescending(entry => entry.Timestamp)
+            .Take(Math.Max(1, perServiceLimit))
+            .Select(entry => new TimelineEvent
+            {
+                Timestamp = entry.Timestamp,
+                Service = entry.Event!.Service,
+                EventType = entry.Event.EventType,
+                Detail = entry.Event.Detail,
+            })
+            .OrderByDescending(entry => entry.Timestamp)
+            .ToList();
+    }
+
     public static string BuildValidationSummary(int findingCount, bool valid)
     {
         return findingCount == 0
@@ -138,6 +162,41 @@ internal static partial class ToolAnalysisHelpers
         }
 
         return (null, rawLine.Trim());
+    }
+
+    private static TimelineEvent? CreateTimelineEvent(string service, string message)
+    {
+        if (CriticalKeywordPattern().IsMatch(message) || ErrorKeywordPattern().IsMatch(message))
+        {
+            return new TimelineEvent
+            {
+                Service = service,
+                EventType = "error",
+                Detail = message,
+            };
+        }
+
+        if (WarningKeywordPattern().IsMatch(message))
+        {
+            return new TimelineEvent
+            {
+                Service = service,
+                EventType = "warning",
+                Detail = message,
+            };
+        }
+
+        if (LifecycleKeywordPattern().IsMatch(message))
+        {
+            return new TimelineEvent
+            {
+                Service = service,
+                EventType = "lifecycle",
+                Detail = message,
+            };
+        }
+
+        return null;
     }
 
     private static bool IsErrorLine(string line)
@@ -266,7 +325,10 @@ internal static partial class ToolAnalysisHelpers
     private static readonly Regex ErrorKeywordPatternRegex = new(@"\b(error|exception|fatal|panic|refused|timeout|denied|failed|traceback)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex CriticalKeywordPatternRegex = new(@"\b(fatal|panic|critical|segmentation fault|oom)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex WarningKeywordPatternRegex = new(@"\b(warn|warning|deprecated)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex LifecycleKeywordPatternRegex = new(@"\b(started|starting|listening|ready|healthy|unhealthy|stopped|shutdown|restarting)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex GuidPatternRegex = new(@"[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex NumberPatternRegex = new(@"\d+", RegexOptions.Compiled);
     private static readonly Regex WhitespacePatternRegex = new(@"\s+", RegexOptions.Compiled);
+
+    private static Regex LifecycleKeywordPattern() => LifecycleKeywordPatternRegex;
 }

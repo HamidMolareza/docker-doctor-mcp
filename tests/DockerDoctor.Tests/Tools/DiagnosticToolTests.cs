@@ -308,6 +308,42 @@ public sealed class DiagnosticToolTests
     }
 
     [Fact]
+    public async Task StackTimelineTool_ReturnsOrderedLifecycleAndErrorEvents()
+    {
+        var docker = new Mock<IDockerAccessLayer>();
+        docker.Setup(access => access.GetServicesAsync("demo", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new ServiceInfo
+                {
+                    Name = "api",
+                    ContainerId = "svc-api",
+                    Image = "demo-api:latest",
+                    LastStarted = new DateTimeOffset(2026, 03, 25, 10, 00, 00, TimeSpan.Zero),
+                    RestartCount = 2,
+                },
+            ]);
+        docker.Setup(access => access.GetContainerLogsAsync("svc-api", 80, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                "2026-03-25T10:00:05Z INFO server started on port 80",
+                "2026-03-25T10:00:07Z WARN retrying dependency connection",
+                "2026-03-25T10:00:10Z ERROR failed to connect to db",
+            ]);
+
+        var tool = new StackTimelineTool();
+
+        var response = await tool.ExecuteAsync(TestResponseFactory.Create(), docker.Object, "demo", 80, 10, CancellationToken.None);
+
+        response.Data.Should().NotBeNull();
+        response.Data!.EventCount.Should().BeGreaterThanOrEqualTo(3);
+        response.Data.Events.Should().Contain(entry => entry.EventType == "service_restarted" && entry.Service == "api");
+        response.Data.Events.Should().Contain(entry => entry.EventType == "warning" && entry.Detail!.Contains("retrying", StringComparison.OrdinalIgnoreCase));
+        response.Data.Events.Should().Contain(entry => entry.EventType == "error" && entry.Detail!.Contains("failed to connect", StringComparison.OrdinalIgnoreCase));
+        response.Data.Events.Should().BeInDescendingOrder(entry => entry.Timestamp);
+    }
+
+    [Fact]
     public async Task StackConnectivityMatrixTool_ReturnsDerivedConnectivityChecks()
     {
         var docker = new Mock<IDockerAccessLayer>();
