@@ -6,6 +6,6 @@ interface:
 dependencies:
   tools:
     - type: "mcp"
-      value: "docker_doctor"
-      description: "Docker diagnostics MCP server providing 10 tools for stack discovery, health, errors, connectivity, and safe remediation"
+      value: "docker-doctor"
+      description: "Docker diagnostics MCP server providing 10 tools for stack discovery, health, errors, connectivity, validation, and safe remediation"
       transport: "stdio"

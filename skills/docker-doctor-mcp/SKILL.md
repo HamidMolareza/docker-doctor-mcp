@@ -18,7 +18,7 @@ description: >-
 
 ## Decision Tree — Which Tool Do I Need?
 
-```
+```text
 I need to...
 ├── understand the Docker host       → docker_host_summary
 ├── discover what's running
@@ -43,22 +43,18 @@ I need to...
 
 ## Diagnostic Workflow — Typical Sequence
 
-Follow this order for efficient troubleshooting:
-
-```
+```text
 1. docker_host_summary          → Is Docker itself healthy?
 2. stack_discover               → What stacks/services exist?
 3. stack_health_summary         → Which services are unhealthy/restarting?
 4. stack_recent_errors          → What errors are in the logs?
 5. stack_connectivity_matrix    → Can services reach each other?
 6. stack_http_probe             → Do HTTP endpoints respond correctly?
-7. stack_validate               → Are there config problems?
+7. stack_validate               → Are there config or reachability problems?
 8. stack_fix_suggestions        → What should be fixed and how?
 9. stack_recreate_component     → Apply the fix (dry-run first)
 10. stack_health_summary        → Verify the fix worked
 ```
-
-Not every step is needed. Skip to the relevant tool based on the problem.
 
 ## Response Envelope
 
@@ -74,16 +70,21 @@ Every tool returns this structure:
   "evidence": ["container X restarted 5 times in 10 minutes"],
   "suggestions": ["Add a healthcheck to service Y"],
   "secrets_redacted": true,
-  "metadata": { "estimated_tokens": 150, "duration_ms": 234 }
+  "metadata": {
+    "estimated_tokens": 150,
+    "raw_equivalent_tokens": 800,
+    "token_savings_percent": 81.25,
+    "duration_ms": 234
+  }
 }
 ```
 
-Always check `success` first. Use `evidence` and `suggestions` arrays to ground your reasoning.
+Always check `success` first. Use `evidence`, `suggestions`, and `metadata` to ground your reasoning.
 
 ## Tool Reference
 
 ### docker_host_summary
-Docker host overview: version, OS, container/image counts, networks, disk usage.
+Docker host overview: daemon availability, engine version, compose version when available, OS, container/image counts, networks, volumes, and disk usage.
 No parameters. Start here to confirm Docker is running.
 
 ### stack_discover
@@ -91,71 +92,76 @@ Discover Compose stacks and standalone containers.
 - `project` (optional) — filter by Compose project name
 
 ### stack_health_summary
-Aggregated health for all services in a stack: status, restart counts, exit codes, issues.
+Aggregated health for all services in a stack.
+Includes running state, health status, restart counts, exit codes, exposed ports, and service classification.
 - `project` (required) — Compose project name
 
 ### stack_recent_errors
 Extract and cluster recent error patterns from container logs.
 - `project` (required) — Compose project name
-- `tailLines` (optional, default 200) — log lines to scan per service
+- `tailLines` (optional, default `200`) — log lines to scan per service
 
 ### stack_connectivity_matrix
-DNS and TCP connectivity matrix between all service pairs. Differentiates: DNS failure, TCP refused, TCP timeout, reachable.
+DNS and TCP connectivity matrix between relevant service pairs.
+Differentiates `DnsFailure`, `TcpRefused`, `TcpTimeout`, `HostUnreachable`, and `Reachable`, and returns `likely_layer` hints.
 - `project` (required) — Compose project name
 
 ### stack_http_probe
-HTTP probe returning status code, response time, headers, and body preview.
-- `url` (required) — full URL to probe (e.g., `http://localhost:8080/health`)
+HTTP probe returning status code, response time, headers, body preview, and interpretation hints.
+- `url` (required) — full URL to probe, for example `http://localhost:8080/health`
+- `method` (optional, default `GET`) — HTTP method override
+- `hostHeader` (optional) — `Host` header override for reverse-proxy or virtual-host checks
+- `originHeader` (optional) — `Origin` header override for CORS and origin-sensitive checks
 
 ### stack_config_summary
-Compact docker-compose.yml summary: services, images, ports, env keys, volumes, networks, healthchecks.
-- `composeFile` (required) — path to docker-compose.yml
+Compact `docker-compose.yml` summary: services, images, ports, env keys, volumes, networks, restart policy, and healthchecks.
+- `composeFile` (required) — path to the compose file
 
 ### stack_validate
-Validation rules: missing healthchecks, port conflicts, network misconfigurations, missing dependencies.
+Validation rules for service health, missing healthchecks, port conflicts, dependency connectivity, recent log errors, and lightweight HTTP reachability.
 - `project` (required) — Compose project name
 
 ### stack_fix_suggestions
-Prioritized fix suggestions with evidence, remediation steps, and safety levels.
+Prioritized fix suggestions with evidence, remediation steps, safety levels, and confidence.
 - `project` (required) — Compose project name
 
 ### stack_recreate_component
-Safely recreate a single service (stop → remove → recreate). **Always dry-run first.**
+Safely recreate a single service (`stop → remove → recreate`). Always run with `dryRun=true` first.
 - `project` (required) — Compose project name
 - `service` (required) — service name to recreate
-- `dryRun` (optional, default false) — preview actions without executing
+- `dryRun` (optional, default `false`) — preview actions without executing
 
 ## Safety Rules
 
 - **Read-only tools** (9 of 10): safe to call anytime, no side effects.
-- **stack_recreate_component**: mutating. Always call with `dryRun=true` first, show the plan, then re-call with `dryRun=false` only after confirmation.
+- **`stack_recreate_component`**: mutating. Always call with `dryRun=true` first, show the plan, then re-call with `dryRun=false` only after confirmation.
 - **Secrets**: all responses are automatically redacted. Passwords, tokens, and connection strings are replaced with `***REDACTED***`.
 
 ## Common Diagnostic Patterns
 
 ### Container restart loop
-```
+```text
 stack_health_summary(project)     → find service with high restart_count
 stack_recent_errors(project)      → find the error causing the crash
 stack_fix_suggestions(project)    → get remediation steps
 ```
 
 ### Service can't reach database
-```
+```text
 stack_connectivity_matrix(project) → check DNS/TCP between app and db
 stack_recent_errors(project)       → look for connection refused / timeout errors
 stack_config_summary(composeFile)  → verify network config and env vars
 ```
 
 ### App returns HTTP errors
-```
-stack_http_probe(url)              → get status code and response body
-stack_recent_errors(project)       → find application errors in logs
-stack_validate(project)            → check for port/network misconfigs
+```text
+stack_http_probe(url, method?, hostHeader?, originHeader?) → inspect app-layer behavior
+stack_recent_errors(project)                               → find application errors in logs
+stack_validate(project)                                    → check config and reachability issues
 ```
 
 ### Post-fix verification
-```
+```text
 stack_recreate_component(project, service, dryRun=true)   → preview
 stack_recreate_component(project, service, dryRun=false)  → apply
 stack_health_summary(project)                             → verify healthy
@@ -164,7 +170,7 @@ stack_http_probe(url)                                     → verify responding
 
 ## Error Interpretation
 
-For mapping Docker signals (exit codes, connectivity statuses, HTTP codes, log patterns) to the right tool, load `references/error-interpretation.md`.
+For mapping Docker signals such as exit codes, connectivity states, HTTP codes, and log patterns to the right tool, load `references/error-interpretation.md`.
 
 ## Anti-Patterns — Avoid These
 
