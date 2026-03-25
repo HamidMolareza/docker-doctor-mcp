@@ -199,6 +199,12 @@ public sealed class StackSmokeTestTool
                 var topCluster = ToolAnalysisHelpers.ClusterErrorLines(logs).FirstOrDefault();
                 if (topCluster is not null)
                 {
+                    if (ToolAnalysisHelpers.IsLikelyHttpService(service)
+                        && ToolAnalysisHelpers.IsLoopbackOriginMismatch(topCluster))
+                    {
+                        continue;
+                    }
+
                     findings.Add(new ValidationFinding
                     {
                         Rule = "recent_errors",

@@ -118,6 +118,92 @@ public sealed class DiagnosticToolTests
     }
 
     [Fact]
+    public async Task StackValidateTool_ProbesCustomPublishedPortForHttpApp()
+    {
+        var docker = new Mock<IDockerAccessLayer>();
+        docker.Setup(access => access.GetServicesAsync("joplin", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new ServiceInfo
+                {
+                    Name = "app",
+                    ContainerId = "svc-app",
+                    Image = "joplin/server:latest",
+                    Status = "running",
+                    Health = HealthStatus.Healthy,
+                    Ports = ["0.0.0.0:22300->22300/tcp"],
+                },
+            ]);
+        docker.Setup(access => access.GetContainerLogsAsync("svc-app", 80, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        docker.Setup(access => access.HttpProbeAsync("http://localhost:22300/", "GET", null, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HttpProbeResult
+            {
+                Service = "app",
+                Method = "GET",
+                Url = "http://localhost:22300/",
+                StatusCode = 200,
+                Interpretation = "Application responded successfully.",
+            });
+
+        var response = await new StackValidateTool().ExecuteAsync(
+            TestResponseFactory.Create(),
+            docker.Object,
+            "joplin",
+            CancellationToken.None);
+
+        response.Data.Should().NotBeNull();
+        response.Data!.Findings.Should().NotContain(finding => finding.Rule == "http_probe");
+        docker.Verify(access => access.HttpProbeAsync("http://localhost:22300/", "GET", null, null, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task StackValidateTool_IgnoresLoopbackOriginProbeArtifactsInRecentErrors()
+    {
+        var docker = new Mock<IDockerAccessLayer>();
+        docker.Setup(access => access.GetServicesAsync("joplin", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new ServiceInfo
+                {
+                    Name = "app",
+                    ContainerId = "svc-app",
+                    Image = "joplin/server:latest",
+                    Status = "running",
+                    Health = HealthStatus.Healthy,
+                    Ports = ["0.0.0.0:22300->22300/tcp"],
+                },
+            ]);
+        docker.Setup(access => access.GetContainerLogsAsync("svc-app", 80, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                "03:00:16 1|app | 2026-03-25 03:00:16: [error] App: 404: GET /: ::ffff:172.18.0.1: Invalid origin: http://localhost:22300",
+                "03:00:17 1|app | 2026-03-25 03:00:17: [error] App: 404: GET /: ::ffff:172.18.0.1: Invalid origin: http://localhost:22300",
+            ]);
+        docker.Setup(access => access.HttpProbeAsync("http://localhost:22300/", "GET", null, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HttpProbeResult
+            {
+                Service = "app",
+                Method = "GET",
+                Url = "http://localhost:22300/",
+                StatusCode = 404,
+                Error = "HTTP 404 Not Found",
+                BodyPreview = "Invalid origin: http://localhost:22300",
+                Interpretation = "Application may be rejecting the supplied Origin header or configured base URL.",
+            });
+
+        var response = await new StackValidateTool().ExecuteAsync(
+            TestResponseFactory.Create(),
+            docker.Object,
+            "joplin",
+            CancellationToken.None);
+
+        response.Data.Should().NotBeNull();
+        response.Data!.Findings.Should().ContainSingle(finding => finding.Rule == "http_probe");
+        response.Data.Findings.Should().NotContain(finding => finding.Rule == "recent_errors");
+    }
+
+    [Fact]
     public async Task StackHttpProbeTool_ForwardsOptionalHeadersAndMethod()
     {
         var docker = new Mock<IDockerAccessLayer>();
@@ -550,6 +636,100 @@ public sealed class DiagnosticToolTests
     }
 
     [Fact]
+    public async Task StackSmokeTestTool_ProbesCustomPublishedPortForHttpApp()
+    {
+        var docker = new Mock<IDockerAccessLayer>();
+        docker.Setup(access => access.GetServicesAsync("joplin", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new ServiceInfo
+                {
+                    Name = "app",
+                    ContainerId = "svc-app",
+                    Image = "joplin/server:latest",
+                    Ports = ["0.0.0.0:22300->22300/tcp"],
+                    Health = HealthStatus.Healthy,
+                },
+            ]);
+        docker.Setup(access => access.GetHealthSummaryAsync("joplin", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HealthSummary
+            {
+                OverallStatus = HealthStatus.Healthy,
+            });
+        docker.Setup(access => access.GetContainerLogsAsync("svc-app", 120, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        docker.Setup(access => access.HttpProbeAsync("http://localhost:22300/", "GET", null, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HttpProbeResult
+            {
+                Service = "app",
+                Method = "GET",
+                Url = "http://localhost:22300/",
+                StatusCode = 200,
+                Interpretation = "Application responded successfully.",
+            });
+
+        var response = await new StackSmokeTestTool().ExecuteAsync(
+            TestResponseFactory.Create(),
+            docker.Object,
+            "joplin",
+            CancellationToken.None);
+
+        response.Data.Should().NotBeNull();
+        response.Data!.Checks.Should().Contain(check => check.Name == "http_probe" && check.Target == "app:22300" && check.Status == "pass");
+    }
+
+    [Fact]
+    public async Task StackSmokeTestTool_DoesNotFailValidationForLoopbackOriginProbeArtifacts()
+    {
+        var docker = new Mock<IDockerAccessLayer>();
+        docker.Setup(access => access.GetServicesAsync("joplin", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new ServiceInfo
+                {
+                    Name = "app",
+                    ContainerId = "svc-app",
+                    Image = "joplin/server:latest",
+                    Ports = ["0.0.0.0:22300->22300/tcp"],
+                    Health = HealthStatus.Healthy,
+                },
+            ]);
+        docker.Setup(access => access.GetHealthSummaryAsync("joplin", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HealthSummary
+            {
+                OverallStatus = HealthStatus.Healthy,
+            });
+        docker.Setup(access => access.GetContainerLogsAsync("svc-app", 120, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                "03:00:16 1|app | 2026-03-25 03:00:16: [error] App: 404: GET /: ::ffff:172.18.0.1: Invalid origin: http://localhost:22300",
+                "03:00:17 1|app | 2026-03-25 03:00:17: [error] App: 404: GET /: ::ffff:172.18.0.1: Invalid origin: http://localhost:22300",
+            ]);
+        docker.Setup(access => access.HttpProbeAsync("http://localhost:22300/", "GET", null, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HttpProbeResult
+            {
+                Service = "app",
+                Method = "GET",
+                Url = "http://localhost:22300/",
+                StatusCode = 404,
+                Error = "HTTP 404 Not Found",
+                BodyPreview = "Invalid origin: http://localhost:22300",
+                Interpretation = "Application may be rejecting the supplied Origin header or configured base URL.",
+            });
+
+        var response = await new StackSmokeTestTool().ExecuteAsync(
+            TestResponseFactory.Create(),
+            docker.Object,
+            "joplin",
+            CancellationToken.None);
+
+        response.Data.Should().NotBeNull();
+        response.Data!.Status.Should().Be("degraded");
+        response.Data.Checks.Should().Contain(check => check.Name == "validation" && check.Status == "pass");
+        response.Data.Checks.Should().Contain(check => check.Name == "http_probe" && check.Status == "degraded");
+    }
+
+    [Fact]
     public async Task StackSmokeTestTool_FailsWhenValidationFindingsContainRepeatedErrors()
     {
         var docker = new Mock<IDockerAccessLayer>();
@@ -666,6 +846,55 @@ public sealed class DiagnosticToolTests
     }
 
     [Fact]
+    public async Task StackFixSuggestionsTool_DoesNotEscalateLoopbackOriginProbeArtifactsAsLogErrors()
+    {
+        var docker = new Mock<IDockerAccessLayer>();
+        docker.Setup(access => access.GetServicesAsync("joplin", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new ServiceInfo
+                {
+                    Name = "app",
+                    ContainerId = "svc-app",
+                    Image = "joplin/server:latest",
+                    Health = HealthStatus.Healthy,
+                    Ports = ["0.0.0.0:22300->22300/tcp"],
+                },
+            ]);
+        docker.Setup(access => access.GetHealthSummaryAsync("joplin", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HealthSummary());
+        docker.Setup(access => access.GetContainerLogsAsync("svc-app", 120, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                "03:00:16 1|app | 2026-03-25 03:00:16: [error] App: 404: GET /: ::ffff:172.18.0.1: Invalid origin: http://localhost:22300",
+                "03:00:17 1|app | 2026-03-25 03:00:17: [error] App: 404: GET /: ::ffff:172.18.0.1: Invalid origin: http://localhost:22300",
+            ]);
+        docker.Setup(access => access.HttpProbeAsync("http://localhost:22300/", "GET", null, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HttpProbeResult
+            {
+                Service = "app",
+                Method = "GET",
+                Url = "http://localhost:22300/",
+                StatusCode = 404,
+                Error = "HTTP 404 Not Found",
+                BodyPreview = "Invalid origin: http://localhost:22300",
+                Interpretation = "Application may be rejecting the supplied Origin header or configured base URL.",
+            });
+
+        var response = await new StackFixSuggestionsTool().ExecuteAsync(
+            TestResponseFactory.Create(),
+            docker.Object,
+            Array.Empty<IDomainAdapter>(),
+            "joplin",
+            CancellationToken.None);
+
+        response.Data.Should().Contain(suggestion => suggestion.Category == "origin_base_url");
+        response.Data.Should().NotContain(suggestion =>
+            suggestion.Category == "log_pattern"
+            || suggestion.Category == "recent_errors");
+    }
+
+    [Fact]
     public async Task StackFixSuggestionsTool_AddsRecurringTimeoutSuggestion()
     {
         var docker = new Mock<IDockerAccessLayer>();
@@ -779,6 +1008,37 @@ public sealed class DiagnosticToolTests
             response.Data!.Services.Should().ContainSingle();
             response.Data.Services[0].RestartPolicy.Should().Be("always");
             response.Data.Services[0].HasHealthcheck.Should().BeTrue();
+        }
+        finally
+        {
+            File.Delete(composeFile);
+        }
+    }
+
+    [Fact]
+    public async Task StackConfigSummaryTool_UsesNetworkModeWhenExplicitNetworksAreAbsent()
+    {
+        var composeFile = Path.Combine(Path.GetTempPath(), $"docker-doctor-config-network-mode-{Guid.NewGuid():N}.yml");
+        File.WriteAllText(
+            composeFile,
+            """
+            services:
+              adguardhome:
+                image: adguard/adguardhome
+                network_mode: host
+            """);
+
+        try
+        {
+            var response = await new StackConfigSummaryTool().ExecuteAsync(
+                TestResponseFactory.Create(),
+                new ComposeFileParser(),
+                composeFile,
+                CancellationToken.None);
+
+            response.Data.Should().NotBeNull();
+            response.Data!.Services.Should().ContainSingle();
+            response.Data.Services[0].Networks.Should().Equal("host");
         }
         finally
         {

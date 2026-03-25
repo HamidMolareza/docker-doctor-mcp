@@ -42,7 +42,11 @@ public sealed class StackConfigSummaryTool
                         .OrderBy(key => key, StringComparer.OrdinalIgnoreCase)
                         .ToList() ?? [],
                     Volumes = service.Value.Volumes ?? [],
-                    Networks = service.Value.Networks ?? [],
+                    Networks = service.Value.Networks?.Count > 0
+                        ? service.Value.Networks
+                        : string.IsNullOrWhiteSpace(service.Value.NetworkMode)
+                            ? []
+                            : [service.Value.NetworkMode],
                     DependsOn = service.Value.DependsOn ?? [],
                     HasHealthcheck = service.Value.Healthcheck is not null,
                 })

@@ -82,7 +82,7 @@ internal static partial class ToolAnalysisHelpers
     {
         var candidates = ExtractPublishedPorts(service)
             .Concat(ExtractTargetPorts(service))
-            .Where(port => port is 80 or 443 or 3000 or 5000 or 8000 or 8080 or 8081 or 8443)
+            .Where(port => port is 80 or 443 or 3000 or 5000 or 8000 or 8001 or 8080 or 8081 or 8443 or 15672 or 22300)
             .Distinct()
             .OrderBy(port => port)
             .ToList();
@@ -92,11 +92,25 @@ internal static partial class ToolAnalysisHelpers
 
     public static bool IsLikelyHttpService(ServiceInfo service)
     {
-        return service.Image.Contains("nginx", StringComparison.OrdinalIgnoreCase)
+        if (service.Image.Contains("nginx", StringComparison.OrdinalIgnoreCase)
             || service.Image.Contains("httpd", StringComparison.OrdinalIgnoreCase)
             || service.Image.Contains("traefik", StringComparison.OrdinalIgnoreCase)
-            || service.Image.Contains("caddy", StringComparison.OrdinalIgnoreCase)
-            || ExtractLikelyHttpPorts(service).Count > 0;
+            || service.Image.Contains("caddy", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (ExtractLikelyHttpPorts(service).Count > 0)
+        {
+            return true;
+        }
+
+        if (LooksLikeNonHttpServiceImage(service.Image))
+        {
+            return false;
+        }
+
+        return ExtractPublishedPorts(service).Count > 0;
     }
 
     public static List<ErrorCluster> ClusterErrorLines(IEnumerable<string> lines)
@@ -130,6 +144,12 @@ internal static partial class ToolAnalysisHelpers
             .ToList();
 
         return clusters;
+    }
+
+    public static bool IsLoopbackOriginMismatch(ErrorCluster cluster)
+    {
+        return IsLoopbackOriginMismatch(cluster.Pattern)
+            || IsLoopbackOriginMismatch(cluster.SampleLine);
     }
 
     public static List<TimelineEvent> ExtractTimelineEvents(string service, IEnumerable<string> lines, int perServiceLimit = 5)
@@ -221,6 +241,18 @@ internal static partial class ToolAnalysisHelpers
         return ErrorKeywordPattern().IsMatch(line);
     }
 
+    private static bool IsLoopbackOriginMismatch(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        return text.Contains("invalid origin", StringComparison.OrdinalIgnoreCase)
+            && (text.Contains("http://localhost", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("http://127.0.0.1", StringComparison.OrdinalIgnoreCase));
+    }
+
     private static Severity InferSeverity(string line)
     {
         if (CriticalKeywordPattern().IsMatch(line))
@@ -269,6 +301,18 @@ internal static partial class ToolAnalysisHelpers
         }
 
         return [];
+    }
+
+    private static bool LooksLikeNonHttpServiceImage(string image)
+    {
+        return image.Contains("postgres", StringComparison.OrdinalIgnoreCase)
+            || image.Contains("mysql", StringComparison.OrdinalIgnoreCase)
+            || image.Contains("mariadb", StringComparison.OrdinalIgnoreCase)
+            || image.Contains("mssql", StringComparison.OrdinalIgnoreCase)
+            || image.Contains("/mongo", StringComparison.OrdinalIgnoreCase)
+            || image.StartsWith("mongo", StringComparison.OrdinalIgnoreCase)
+            || image.Contains("redis", StringComparison.OrdinalIgnoreCase)
+            || image.Contains("rabbitmq", StringComparison.OrdinalIgnoreCase);
     }
 
     public static List<string> NormalizeExpectedNetworks(

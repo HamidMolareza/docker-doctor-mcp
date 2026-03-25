@@ -60,6 +60,12 @@ public sealed class StackFixSuggestionsTool
             var logs = await docker.GetContainerLogsAsync(service.ContainerId!, 120, ct) ?? [];
             foreach (var cluster in ToolAnalysisHelpers.ClusterErrorLines(logs).Take(2))
             {
+                if (ToolAnalysisHelpers.IsLikelyHttpService(service)
+                    && ToolAnalysisHelpers.IsLoopbackOriginMismatch(cluster))
+                {
+                    continue;
+                }
+
                 suggestions.Add(new FixSuggestion
                 {
                     Service = service.Name,
@@ -208,6 +214,12 @@ public sealed class StackFixSuggestionsTool
             var topCluster = ToolAnalysisHelpers.ClusterErrorLines(logs).FirstOrDefault();
             if (topCluster is not null)
             {
+                if (ToolAnalysisHelpers.IsLikelyHttpService(source)
+                    && ToolAnalysisHelpers.IsLoopbackOriginMismatch(topCluster))
+                {
+                    continue;
+                }
+
                 findings.Add(new ValidationFinding
                 {
                     Rule = "recent_errors",

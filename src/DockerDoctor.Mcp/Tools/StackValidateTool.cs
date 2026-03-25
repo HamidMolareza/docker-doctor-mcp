@@ -80,6 +80,12 @@ public sealed class StackValidateTool
                 var logs = await docker.GetContainerLogsAsync(service.ContainerId, 80, ct);
                 foreach (var cluster in ToolAnalysisHelpers.ClusterErrorLines(logs).Take(1))
                 {
+                    if (ToolAnalysisHelpers.IsLikelyHttpService(service)
+                        && ToolAnalysisHelpers.IsLoopbackOriginMismatch(cluster))
+                    {
+                        continue;
+                    }
+
                     findings.Add(new ValidationFinding
                     {
                         Rule = "recent_errors",
