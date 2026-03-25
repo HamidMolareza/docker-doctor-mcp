@@ -61,4 +61,41 @@ public sealed class ComposeFileParserTests
             File.Delete(composeFile);
         }
     }
+
+    [Fact]
+    public void Parse_FormatsLongSyntaxVolumesAsReadableMounts()
+    {
+        var parser = new ComposeFileParser();
+        var composeFile = Path.Combine(Path.GetTempPath(), $"docker-doctor-volumes-{Guid.NewGuid():N}.yml");
+
+        File.WriteAllText(
+            composeFile,
+            """
+            services:
+              adguard:
+                image: adguard/adguardhome
+                volumes:
+                  - type: bind
+                    source: ./workdir
+                    target: /opt/adguardhome/work
+                  - type: bind
+                    source: ./confdir
+                    target: /opt/adguardhome/conf
+                    read_only: true
+            """);
+
+        try
+        {
+            var services = parser.Parse(composeFile);
+
+            services.Should().ContainKey("adguard");
+            services["adguard"].Volumes.Should().Equal(
+                "./workdir:/opt/adguardhome/work",
+                "./confdir:/opt/adguardhome/conf:ro");
+        }
+        finally
+        {
+            File.Delete(composeFile);
+        }
+    }
 }

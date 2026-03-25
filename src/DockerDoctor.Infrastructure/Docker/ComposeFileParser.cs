@@ -54,7 +54,7 @@ public class ComposeFileParser
                 Restart = GetScalarValue(serviceNode, "restart"),
                 Ports = GetStringList(serviceNode, "ports"),
                 Environment = GetEnvironment(serviceNode),
-                Volumes = GetStringList(serviceNode, "volumes"),
+                Volumes = GetVolumes(serviceNode),
                 Networks = GetNetworks(serviceNode),
                 DependsOn = GetDependsOn(serviceNode),
                 Healthcheck = GetHealthcheck(serviceNode),
@@ -130,6 +130,60 @@ public class ComposeFileParser
                 .ToList(),
             _ => null,
         };
+    }
+
+    private static List<string>? GetVolumes(YamlMappingNode serviceNode)
+    {
+        if (!serviceNode.Children.TryGetValue(new YamlScalarNode("volumes"), out var node))
+        {
+            return null;
+        }
+
+        return node switch
+        {
+            YamlSequenceNode sequence => sequence.Children
+                .Select(FormatVolumeEntry)
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .Cast<string>()
+                .ToList(),
+            _ => GetStringList(serviceNode, "volumes"),
+        };
+    }
+
+    private static string? FormatVolumeEntry(YamlNode node)
+    {
+        if (node is YamlMappingNode mapping)
+        {
+            var source = GetScalarValue(mapping, "source");
+            var target = GetScalarValue(mapping, "target");
+            var readOnly = IsReadOnlyVolume(mapping);
+
+            if (!string.IsNullOrWhiteSpace(source) && !string.IsNullOrWhiteSpace(target))
+            {
+                return readOnly
+                    ? $"{source}:{target}:ro"
+                    : $"{source}:{target}";
+            }
+
+            var type = GetScalarValue(mapping, "type");
+            if (!string.IsNullOrWhiteSpace(type))
+            {
+                return type;
+            }
+        }
+
+        return GetScalarValue(node);
+    }
+
+    private static bool IsReadOnlyVolume(YamlMappingNode mapping)
+    {
+        if (!mapping.Children.TryGetValue(new YamlScalarNode("read_only"), out var readOnlyNode))
+        {
+            return false;
+        }
+
+        var raw = GetScalarValue(readOnlyNode);
+        return bool.TryParse(raw, out var isReadOnly) && isReadOnly;
     }
 
     private static Dictionary<string, string>? GetEnvironment(YamlMappingNode serviceNode)

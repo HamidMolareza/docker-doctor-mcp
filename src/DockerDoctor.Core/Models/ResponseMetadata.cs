@@ -29,7 +29,7 @@ public class ResponseMetadata
             RawEquivalentTokens = rawEquivalentTokens,
             TokenSavingsPercent = rawEquivalentTokens <= 0
                 ? 0
-                : Math.Round((1 - (double)estimatedTokens / rawEquivalentTokens) * 100, 2),
+                : Math.Round(Math.Clamp((1 - (double)estimatedTokens / rawEquivalentTokens) * 100, 0, 100), 2),
             DurationMs = durationMs,
         };
     }

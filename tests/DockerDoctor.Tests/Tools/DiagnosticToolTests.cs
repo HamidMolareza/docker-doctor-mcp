@@ -151,6 +151,35 @@ public sealed class DiagnosticToolTests
     }
 
     [Fact]
+    public async Task StackHttpProbeTool_UsesStatusEvidenceForHttpResponses()
+    {
+        var docker = new Mock<IDockerAccessLayer>();
+        docker.Setup(access => access.HttpProbeAsync("http://localhost:8080/", "GET", null, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HttpProbeResult
+            {
+                Service = "localhost",
+                Method = "GET",
+                Url = "http://localhost:8080/",
+                StatusCode = 302,
+                Error = "HTTP 302 Found",
+                Interpretation = "Application returned a redirect; verify base URL and reverse-proxy configuration.",
+            });
+
+        var tool = new StackHttpProbeTool();
+
+        var response = await tool.ExecuteAsync(
+            TestResponseFactory.Create(),
+            docker.Object,
+            "http://localhost:8080/",
+            "GET",
+            null,
+            null,
+            CancellationToken.None);
+
+        response.Evidence.Should().ContainSingle().Which.Should().Be("Probe status: HTTP 302 Found");
+    }
+
+    [Fact]
     public async Task StackFixSuggestionsTool_IncludesConnectivityDrivenSuggestion()
     {
         var docker = new Mock<IDockerAccessLayer>();

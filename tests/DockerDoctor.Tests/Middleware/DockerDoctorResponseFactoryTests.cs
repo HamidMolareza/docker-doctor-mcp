@@ -30,6 +30,21 @@ public sealed class DockerDoctorResponseFactoryTests
     }
 
     [Fact]
+    public void Success_ClampsTokenSavingsPercentAtZero()
+    {
+        var factory = TestResponseFactory.Create();
+
+        var response = factory.Success(
+            "test_tool",
+            new { payload = new string('x', 200) },
+            durationMs: 10,
+            rawEquivalentTokens: 10);
+
+        response.Metadata.Should().NotBeNull();
+        response.Metadata!.TokenSavingsPercent.Should().Be(0);
+    }
+
+    [Fact]
     public void Success_WritesAuditEntry_WhenAuditLogPathConfigured()
     {
         var auditLogPath = Path.Combine(Path.GetTempPath(), $"docker-doctor-audit-{Guid.NewGuid():N}.jsonl");

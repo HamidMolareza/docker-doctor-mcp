@@ -29,10 +29,20 @@ public sealed class StackHttpProbeTool
             "stack_http_probe",
             result,
             stopwatch.ElapsedMilliseconds,
-            evidence: result.Error is null
-                ? (result.Interpretation is null ? [] : [$"Interpretation: {result.Interpretation}"])
-                : [$"Probe error: {result.Error}"],
+            evidence: BuildEvidence(result),
             suggestions: ["Compare probe output with container health and proxy configuration."],
             rawEquivalentTokens: 150);
+    }
+
+    private static IReadOnlyCollection<string> BuildEvidence(HttpProbeResult result)
+    {
+        if (!string.IsNullOrWhiteSpace(result.Error))
+        {
+            return result.StatusCode.HasValue
+                ? [$"Probe status: {result.Error}"]
+                : [$"Probe failure: {result.Error}"];
+        }
+
+        return result.Interpretation is null ? [] : [$"Interpretation: {result.Interpretation}"];
     }
 }
