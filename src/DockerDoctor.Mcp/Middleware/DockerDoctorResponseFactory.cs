@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DockerDoctor.Core.Models;
+using DockerDoctor.Mcp.Logging;
 
 namespace DockerDoctor.Mcp.Middleware;
 
@@ -11,10 +12,12 @@ public sealed class DockerDoctorResponseFactory
 {
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
     private readonly SecretRedactionMiddleware _redactionMiddleware;
+    private readonly AuditLogWriter _auditLogWriter;
 
-    public DockerDoctorResponseFactory(SecretRedactionMiddleware redactionMiddleware)
+    public DockerDoctorResponseFactory(SecretRedactionMiddleware redactionMiddleware, AuditLogWriter auditLogWriter)
     {
         _redactionMiddleware = redactionMiddleware;
+        _auditLogWriter = auditLogWriter;
     }
 
     public DockerDoctorResponse<T> Success<T>(
@@ -29,12 +32,16 @@ public sealed class DockerDoctorResponseFactory
         var sanitizedEvidence = SanitizeList(evidence);
         var sanitizedSuggestions = SanitizeList(suggestions);
 
-        return DockerDoctorResponse<T>.CreateSuccess(
+        var response = DockerDoctorResponse<T>.CreateSuccess(
             tool,
             sanitizedData,
             sanitizedEvidence,
             sanitizedSuggestions,
             ResponseMetadata.FromPayload(sanitizedData, durationMs, rawEquivalentTokens));
+
+        _auditLogWriter.WriteToolResponse(response);
+
+        return response;
     }
 
     public DockerDoctorResponse<T> Failure<T>(
@@ -45,12 +52,16 @@ public sealed class DockerDoctorResponseFactory
         IReadOnlyCollection<string>? suggestions = null,
         int rawEquivalentTokens = 0)
     {
-        return DockerDoctorResponse<T>.CreateFailure(
+        var response = DockerDoctorResponse<T>.CreateFailure(
             tool,
             _redactionMiddleware.Process(error),
             SanitizeList(evidence),
             SanitizeList(suggestions),
             ResponseMetadata.FromPayload<object?>(null, durationMs, rawEquivalentTokens));
+
+        _auditLogWriter.WriteToolResponse(response);
+
+        return response;
     }
 
     private T Sanitize<T>(T value)

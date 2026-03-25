@@ -1,4 +1,5 @@
 using DockerDoctor.Infrastructure.Security;
+using DockerDoctor.Mcp.Logging;
 using DockerDoctor.Mcp.Middleware;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -6,12 +7,14 @@ namespace DockerDoctor.Tests;
 
 internal static class TestResponseFactory
 {
-    public static DockerDoctorResponseFactory Create()
+    public static DockerDoctorResponseFactory Create(string? auditLogPath = null)
     {
+        var auditLogWriter = new AuditLogWriter(new DockerDoctorLogOptions { AuditLogPath = auditLogPath });
         var middleware = new SecretRedactionMiddleware(
             new SecretRedactor(),
-            NullLogger<SecretRedactionMiddleware>.Instance);
+            NullLogger<SecretRedactionMiddleware>.Instance,
+            auditLogWriter);
 
-        return new DockerDoctorResponseFactory(middleware);
+        return new DockerDoctorResponseFactory(middleware, auditLogWriter);
     }
 }

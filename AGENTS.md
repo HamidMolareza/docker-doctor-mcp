@@ -28,6 +28,7 @@ dotnet test tests/DockerDoctor.Tests/DockerDoctor.Tests.csproj
 - `DockerDoctorResponseFactory` creates consistent response envelopes and token metadata
 - secret redaction runs as post-processing before responses are returned
 - all final responses should carry `secrets_redacted: true`
+- optional audit and error logs can be enabled with `DOCKER_DOCTOR_AUDIT_LOG_PATH` and `DOCKER_DOCTOR_ERROR_LOG_PATH`
 
 ## Tool Surface
 - Read-only tools: `docker_host_summary`, `stack_discover`, `stack_health_summary`, `stack_recent_errors`, `stack_connectivity_matrix`, `stack_http_probe`, `stack_config_summary`, `stack_validate`, `stack_fix_suggestions`

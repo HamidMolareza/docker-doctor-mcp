@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DockerDoctor.Core.Abstractions;
+using DockerDoctor.Mcp.Logging;
 using Microsoft.Extensions.Logging;
 
 namespace DockerDoctor.Mcp.Middleware;
@@ -12,11 +13,16 @@ public class SecretRedactionMiddleware
 {
     private readonly ISecretRedactor _redactor;
     private readonly ILogger<SecretRedactionMiddleware> _logger;
+    private readonly AuditLogWriter _auditLogWriter;
 
-    public SecretRedactionMiddleware(ISecretRedactor redactor, ILogger<SecretRedactionMiddleware> logger)
+    public SecretRedactionMiddleware(
+        ISecretRedactor redactor,
+        ILogger<SecretRedactionMiddleware> logger,
+        AuditLogWriter auditLogWriter)
     {
         _redactor = redactor;
         _logger = logger;
+        _auditLogWriter = auditLogWriter;
     }
 
     /// <summary>
@@ -31,6 +37,13 @@ public class SecretRedactionMiddleware
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Secret redaction failed; returning original response");
+            _auditLogWriter.WriteLifecycle(
+                "secret_redaction_failure",
+                new
+                {
+                    payload_length = jsonResponse.Length,
+                    error = ex.Message,
+                });
             return jsonResponse;
         }
     }

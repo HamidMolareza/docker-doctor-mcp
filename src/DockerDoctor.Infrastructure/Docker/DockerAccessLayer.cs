@@ -246,8 +246,9 @@ public class DockerAccessLayer : IDockerAccessLayer
                 Detail = resolution.Detail,
             };
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
+            _logger.LogWarning(ex, "Connectivity probe timed out from {SourceContainerId} to {TargetHost}:{TargetPort}", sourceContainerId, targetHost, targetPort);
             return new ConnectivityResult
             {
                 SourceService = ResolveSourceServiceName(sourceInspection),
@@ -263,6 +264,7 @@ public class DockerAccessLayer : IDockerAccessLayer
         }
         catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionRefused)
         {
+            _logger.LogWarning(ex, "Connectivity probe was refused from {SourceContainerId} to {TargetHost}:{TargetPort}", sourceContainerId, targetHost, targetPort);
             return new ConnectivityResult
             {
                 SourceService = ResolveSourceServiceName(sourceInspection),
@@ -278,6 +280,7 @@ public class DockerAccessLayer : IDockerAccessLayer
         }
         catch (SocketException ex) when (ex.SocketErrorCode == SocketError.HostUnreachable)
         {
+            _logger.LogWarning(ex, "Connectivity probe reported host unreachable from {SourceContainerId} to {TargetHost}:{TargetPort}", sourceContainerId, targetHost, targetPort);
             return new ConnectivityResult
             {
                 SourceService = ResolveSourceServiceName(sourceInspection),
@@ -293,6 +296,7 @@ public class DockerAccessLayer : IDockerAccessLayer
         }
         catch (SocketException ex)
         {
+            _logger.LogWarning(ex, "Connectivity probe failed from {SourceContainerId} to {TargetHost}:{TargetPort}", sourceContainerId, targetHost, targetPort);
             return new ConnectivityResult
             {
                 SourceService = ResolveSourceServiceName(sourceInspection),
@@ -371,6 +375,7 @@ public class DockerAccessLayer : IDockerAccessLayer
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             stopwatch.Stop();
+            _logger.LogWarning(ex, "HTTP probe failed for {Url} using method {Method}", requestUri, method);
 
             return new HttpProbeResult
             {
@@ -404,6 +409,7 @@ public class DockerAccessLayer : IDockerAccessLayer
 
         if (existingService is null)
         {
+            _logger.LogWarning("Service {ServiceName} was not found in project {ProjectName} during recreate", serviceName, projectName);
             throw new InvalidOperationException($"Service '{serviceName}' was not found in project '{projectName}'.");
         }
 
@@ -459,6 +465,11 @@ public class DockerAccessLayer : IDockerAccessLayer
 
         if (process.ExitCode != 0)
         {
+            _logger.LogError(
+                "docker compose recreate failed for {ProjectName}/{ServiceName} with exit code {ExitCode}",
+                projectName,
+                serviceName,
+                process.ExitCode);
             throw new InvalidOperationException(
                 $"docker compose exited with code {process.ExitCode}: {string.Join(" | ", new[] { stdout, stderr }.Where(value => !string.IsNullOrWhiteSpace(value)))}");
         }
@@ -861,7 +872,7 @@ public class DockerAccessLayer : IDockerAccessLayer
         return $"HTTP {statusCode} {reasonPhrase}".Trim();
     }
 
-    private static async Task<string?> TryGetComposeVersionAsync(CancellationToken ct)
+    private async Task<string?> TryGetComposeVersionAsync(CancellationToken ct)
     {
         var startInfo = new ProcessStartInfo
         {
@@ -893,8 +904,9 @@ public class DockerAccessLayer : IDockerAccessLayer
                 ? stdout
                 : null;
         }
-        catch
+        catch (Exception ex)
         {
+            _logger.LogDebug(ex, "Unable to determine docker compose version");
             return null;
         }
     }
@@ -943,6 +955,7 @@ public class DockerAccessLayer : IDockerAccessLayer
         }
         catch (SocketException ex)
         {
+            _logger.LogWarning(ex, "DNS resolution failed for target host {TargetHost}", targetHost);
             return (null, $"Failed to resolve '{targetHost}': {ex.Message}");
         }
     }

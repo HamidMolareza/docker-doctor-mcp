@@ -83,11 +83,28 @@ args = [
 ]
 ```
 
+### Local DLL config with log paths
+
+```toml
+[mcp_servers.docker-doctor]
+command = "dotnet"
+args = [
+  "/home/home/my-files/projects/docker-doctor-mcp/src/DockerDoctor.Mcp/bin/Debug/net10.0/docker-doctor-mcp.dll"
+]
+env = {
+  DOCKER_DOCTOR_AUDIT_LOG_PATH = "/tmp/docker-doctor-audit.jsonl",
+  DOCKER_DOCTOR_ERROR_LOG_PATH = "/tmp/docker-doctor-error.jsonl"
+}
+```
+
 ## Notes
 
 - `stack_http_probe` accepts optional `method`, `hostHeader`, and `originHeader`.
 - `stack_recreate_component` should be called with `dryRun=true` before real execution.
 - Secret redaction is applied to all tool responses before they are returned.
+- Audit and error logs are optional and can be configured with `DOCKER_DOCTOR_AUDIT_LOG_PATH` and `DOCKER_DOCTOR_ERROR_LOG_PATH`.
+- Audit logs are written as JSON Lines and include tool name, success/failure, and token metadata.
+- Error logs are written as JSON Lines and capture warning/error/critical events, including unhandled exceptions.
 
 ## Project Structure
 
