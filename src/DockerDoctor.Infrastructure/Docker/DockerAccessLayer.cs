@@ -879,6 +879,13 @@ public class DockerAccessLayer : IDockerAccessLayer
             return "Application responded successfully.";
         }
 
+        if (body.Contains("invalid origin", StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrWhiteSpace(originHeader)
+                && body.Contains("origin", StringComparison.OrdinalIgnoreCase)))
+        {
+            return "Application may be rejecting the supplied Origin header or configured base URL.";
+        }
+
         if (statusCode is 401 or 403)
         {
             return "Application is reachable but requires authentication or rejects the request by policy.";
@@ -897,12 +904,6 @@ public class DockerAccessLayer : IDockerAccessLayer
         if (statusCode is >= 500)
         {
             return "Application reached an internal error or an upstream dependency failed.";
-        }
-
-        if (!string.IsNullOrWhiteSpace(originHeader)
-            && body.Contains("origin", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Application may be rejecting the supplied Origin header.";
         }
 
         return $"HTTP {statusCode} {reasonPhrase}".Trim();
