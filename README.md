@@ -93,7 +93,8 @@ args = [
 ]
 env = {
   DOCKER_DOCTOR_AUDIT_LOG_PATH = "/tmp/docker-doctor-audit.jsonl",
-  DOCKER_DOCTOR_ERROR_LOG_PATH = "/tmp/docker-doctor-error.jsonl"
+  DOCKER_DOCTOR_ERROR_LOG_PATH = "/tmp/docker-doctor-error.jsonl",
+  DOCKER_DOCTOR_DEBUG = "true"
 }
 ```
 
@@ -103,8 +104,11 @@ env = {
 - `stack_recreate_component` should be called with `dryRun=true` before real execution.
 - Secret redaction is applied to all tool responses before they are returned.
 - Audit and error logs are optional and can be configured with `DOCKER_DOCTOR_AUDIT_LOG_PATH` and `DOCKER_DOCTOR_ERROR_LOG_PATH`.
+- Debug mode is optional and can be enabled with `DOCKER_DOCTOR_DEBUG=true`.
 - Audit logs are written as JSON Lines and include tool name, success/failure, and token metadata.
+- In debug mode, audit logs include the full redacted response payload, evidence, suggestions, and metadata.
 - Error logs are written as JSON Lines and capture warning/error/critical events, including unhandled exceptions.
+- In debug mode, the error log also captures debug-level diagnostic messages for startup and Docker access operations.
 
 ## Project Structure
 

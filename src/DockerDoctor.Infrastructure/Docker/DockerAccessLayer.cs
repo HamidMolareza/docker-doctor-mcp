@@ -39,6 +39,7 @@ public class DockerAccessLayer : IDockerAccessLayer
 
     public async Task<HostSummary> GetHostSummaryAsync(CancellationToken ct = default)
     {
+        _logger.LogDebug("Collecting Docker host summary");
         var composeVersionTask = TryGetComposeVersionAsync(ct);
         var infoTask = _client.System.GetSystemInfoAsync(ct);
         var imagesTask = _client.Images.ListImagesAsync(new ImagesListParameters { All = true }, ct);
@@ -55,6 +56,13 @@ public class DockerAccessLayer : IDockerAccessLayer
         var containers = await containersTask;
 
         var diskUsageSummary = BuildDiskUsageSummary(images.ToList(), volumes?.Volumes?.ToList());
+        _logger.LogDebug(
+            "Docker host summary collected. Containers={TotalContainers}, Running={RunningContainers}, Images={TotalImages}, Networks={NetworkCount}, Volumes={VolumeCount}",
+            ToInt(info.Containers),
+            ToInt(info.ContainersRunning),
+            images.Count,
+            networks.Count,
+            volumes?.Volumes?.Count ?? 0);
 
         return new HostSummary
         {
@@ -82,6 +90,7 @@ public class DockerAccessLayer : IDockerAccessLayer
 
     public async Task<List<StackInfo>> DiscoverStacksAsync(string? projectFilter = null, CancellationToken ct = default)
     {
+        _logger.LogDebug("Discovering stacks. ProjectFilter={ProjectFilter}", projectFilter);
         var containers = await _client.Containers.ListContainersAsync(
             new ContainersListParameters { All = true },
             ct);
@@ -101,13 +110,18 @@ public class DockerAccessLayer : IDockerAccessLayer
 
         var stacks = await Task.WhenAll(stackTasks);
 
-        return stacks
+        var discoveredStacks = stacks
             .OrderBy(stack => stack.ProjectName, StringComparer.OrdinalIgnoreCase)
             .ToList();
+
+        _logger.LogDebug("Discovered {StackCount} stack(s)", discoveredStacks.Count);
+
+        return discoveredStacks;
     }
 
     public async Task<List<CoreServiceInfo>> GetServicesAsync(string projectName, CancellationToken ct = default)
     {
+        _logger.LogDebug("Discovering services for project {ProjectName}", projectName);
         var containers = await _client.Containers.ListContainersAsync(
             new ContainersListParameters { All = true },
             ct);
@@ -124,9 +138,13 @@ public class DockerAccessLayer : IDockerAccessLayer
 
         var services = await BuildServiceInfosAsync(matchingContainers, ct);
 
-        return services
+        var orderedServices = services
             .OrderBy(service => service.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+
+        _logger.LogDebug("Resolved {ServiceCount} service(s) for project {ProjectName}", orderedServices.Count, projectName);
+
+        return orderedServices;
     }
 
     public async Task<HealthSummary> GetHealthSummaryAsync(string projectName, CancellationToken ct = default)
@@ -231,6 +249,12 @@ public class DockerAccessLayer : IDockerAccessLayer
 
             await client.ConnectAsync(resolution.Address, targetPort, timeoutCts.Token);
             stopwatch.Stop();
+            _logger.LogDebug(
+                "Connectivity probe reachable from {SourceContainerId} to {TargetHost}:{TargetPort} in {LatencyMs}ms",
+                sourceContainerId,
+                targetHost,
+                targetPort,
+                stopwatch.Elapsed.TotalMilliseconds);
 
             return new ConnectivityResult
             {
@@ -347,6 +371,11 @@ public class DockerAccessLayer : IDockerAccessLayer
             using var response = await client.SendAsync(request, ct);
             var body = await response.Content.ReadAsStringAsync(ct);
             stopwatch.Stop();
+            _logger.LogDebug(
+                "HTTP probe completed for {Url} with status {StatusCode} in {DurationMs}ms",
+                requestUri,
+                (int)response.StatusCode,
+                stopwatch.Elapsed.TotalMilliseconds);
 
             return new HttpProbeResult
             {
@@ -426,6 +455,7 @@ public class DockerAccessLayer : IDockerAccessLayer
         if (dryRun)
         {
             stopwatch.Stop();
+            _logger.LogDebug("Dry-run recreate prepared for {ProjectName}/{ServiceName}", projectName, serviceName);
             return new RecreateResult
             {
                 Service = serviceName,
@@ -478,6 +508,12 @@ public class DockerAccessLayer : IDockerAccessLayer
             .FirstOrDefault(service => string.Equals(service.Name, serviceName, StringComparison.OrdinalIgnoreCase));
 
         stopwatch.Stop();
+        _logger.LogDebug(
+            "Recreate completed for {ProjectName}/{ServiceName}. PreviousStatus={PreviousStatus}, NewStatus={NewStatus}",
+            projectName,
+            serviceName,
+            existingService.Status,
+            refreshedService?.Status ?? "unknown");
 
         return new RecreateResult
         {

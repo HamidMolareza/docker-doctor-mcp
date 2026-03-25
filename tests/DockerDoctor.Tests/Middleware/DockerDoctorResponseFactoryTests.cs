@@ -58,6 +58,37 @@ public sealed class DockerDoctorResponseFactoryTests
     }
 
     [Fact]
+    public void Success_WritesExpandedAuditEntry_InDebugMode()
+    {
+        var auditLogPath = Path.Combine(Path.GetTempPath(), $"docker-doctor-audit-debug-{Guid.NewGuid():N}.jsonl");
+        var factory = TestResponseFactory.Create(auditLogPath, debugMode: true);
+
+        try
+        {
+            _ = factory.Success(
+                "test_tool",
+                new Dictionary<string, string> { ["status"] = "ok" },
+                durationMs: 7,
+                evidence: ["debug evidence"],
+                suggestions: ["debug suggestion"],
+                rawEquivalentTokens: 40);
+
+            var contents = File.ReadAllText(auditLogPath);
+            contents.Should().Contain("\"debug_mode\":true");
+            contents.Should().Contain("\"data\":{\"status\":\"ok\"}");
+            contents.Should().Contain("\"evidence\":[\"debug evidence\"]");
+            contents.Should().Contain("\"suggestions\":[\"debug suggestion\"]");
+        }
+        finally
+        {
+            if (File.Exists(auditLogPath))
+            {
+                File.Delete(auditLogPath);
+            }
+        }
+    }
+
+    [Fact]
     public void ErrorFileLoggerProvider_WritesWarningAndErrorEntries()
     {
         var errorLogPath = Path.Combine(Path.GetTempPath(), $"docker-doctor-error-{Guid.NewGuid():N}.jsonl");
@@ -78,6 +109,35 @@ public sealed class DockerDoctorResponseFactoryTests
             contents.Should().Contain("\"message\":\"warning message\"");
             contents.Should().Contain("\"level\":\"Error\"");
             contents.Should().Contain("\"exception_message\":\"boom\"");
+        }
+        finally
+        {
+            if (File.Exists(errorLogPath))
+            {
+                File.Delete(errorLogPath);
+            }
+        }
+    }
+
+    [Fact]
+    public void ErrorFileLoggerProvider_WritesDebugEntries_WhenConfigured()
+    {
+        var errorLogPath = Path.Combine(Path.GetTempPath(), $"docker-doctor-error-debug-{Guid.NewGuid():N}.jsonl");
+
+        try
+        {
+            using var loggerFactory = LoggerFactory.Create(builder =>
+            {
+                builder.SetMinimumLevel(LogLevel.Debug);
+                builder.AddProvider(new DockerDoctor.Mcp.Logging.ErrorFileLoggerProvider(errorLogPath, LogLevel.Debug));
+            });
+
+            var logger = loggerFactory.CreateLogger("test");
+            logger.LogDebug("debug message");
+
+            var contents = File.ReadAllText(errorLogPath);
+            contents.Should().Contain("\"level\":\"Debug\"");
+            contents.Should().Contain("\"message\":\"debug message\"");
         }
         finally
         {

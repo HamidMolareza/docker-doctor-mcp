@@ -5,13 +5,15 @@ namespace DockerDoctor.Mcp.Logging;
 public sealed class ErrorFileLoggerProvider : ILoggerProvider
 {
     private readonly string? _path;
+    private readonly LogLevel _minimumLevel;
 
-    public ErrorFileLoggerProvider(string? path)
+    public ErrorFileLoggerProvider(string? path, LogLevel minimumLevel = LogLevel.Warning)
     {
         _path = path;
+        _minimumLevel = minimumLevel;
     }
 
-    public ILogger CreateLogger(string categoryName) => new ErrorFileLogger(categoryName, _path);
+    public ILogger CreateLogger(string categoryName) => new ErrorFileLogger(categoryName, _path, _minimumLevel);
 
     public void Dispose()
     {
@@ -21,18 +23,20 @@ public sealed class ErrorFileLoggerProvider : ILoggerProvider
     {
         private readonly string _categoryName;
         private readonly string? _path;
+        private readonly LogLevel _minimumLevel;
 
-        public ErrorFileLogger(string categoryName, string? path)
+        public ErrorFileLogger(string categoryName, string? path, LogLevel minimumLevel)
         {
             _categoryName = categoryName;
             _path = path;
+            _minimumLevel = minimumLevel;
         }
 
         public IDisposable BeginScope<TState>(TState state)
             where TState : notnull => NullScope.Instance;
 
         public bool IsEnabled(LogLevel logLevel) =>
-            !string.IsNullOrWhiteSpace(_path) && logLevel >= LogLevel.Warning;
+            !string.IsNullOrWhiteSpace(_path) && logLevel >= _minimumLevel;
 
         public void Log<TState>(
             LogLevel logLevel,

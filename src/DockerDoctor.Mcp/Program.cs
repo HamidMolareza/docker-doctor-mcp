@@ -11,9 +11,16 @@ var logOptions = DockerDoctorLogOptions.FromConfiguration(builder.Configuration)
 builder.Services.AddSingleton(logOptions);
 builder.Services.AddSingleton<AuditLogWriter>();
 
+if (logOptions.DebugMode)
+{
+    builder.Logging.SetMinimumLevel(LogLevel.Debug);
+}
+
 if (!string.IsNullOrWhiteSpace(logOptions.ErrorLogPath))
 {
-    builder.Logging.AddProvider(new ErrorFileLoggerProvider(logOptions.ErrorLogPath));
+    builder.Logging.AddProvider(new ErrorFileLoggerProvider(
+        logOptions.ErrorLogPath,
+        logOptions.DebugMode ? LogLevel.Debug : LogLevel.Warning));
 }
 
 builder.Services.AddDockerDoctorInfrastructure();
@@ -53,6 +60,15 @@ auditLogWriter.WriteLifecycle(
     {
         audit_log_path = logOptions.AuditLogPath,
         error_log_path = logOptions.ErrorLogPath,
+        debug_mode = logOptions.DebugMode,
     });
+
+if (logOptions.DebugMode)
+{
+    startupLogger.LogDebug(
+        "Docker Doctor debug mode enabled. AuditLogPath={AuditLogPath}, ErrorLogPath={ErrorLogPath}",
+        logOptions.AuditLogPath,
+        logOptions.ErrorLogPath);
+}
 
 await app.RunAsync();
