@@ -24,6 +24,9 @@ It gives agents and operators structured, token-efficient answers instead of raw
 | 8 | `stack_validate` | Validation findings for health, logs, ports, dependencies, connectivity, and HTTP reachability | 🟢 Read-only |
 | 9 | `stack_fix_suggestions` | Prioritized remediation suggestions with evidence, safety level, and confidence | 🟢 Read-only |
 | 10 | `stack_recreate_component` | Safe single-service recreate with explicit `dryRun` preview support | 🟡 Mutating |
+| 11 | `stack_diff` | Compare compose-file intent with runtime state to detect service, image, port, network, dependency, and healthcheck drift | 🟢 Read-only |
+| 12 | `stack_timeline` | Build a lightweight recent event timeline from container metadata and logs, including starts, restarts, warnings, and errors | 🟢 Read-only |
+| 13 | `stack_smoke_test` | Run a compact post-change smoke test across stack health, dependency reachability, and HTTP checks | 🟢 Read-only |
 
 ## Response Contract
 
@@ -101,6 +104,9 @@ env = {
 ## Notes
 
 - `stack_http_probe` accepts optional `method`, `hostHeader`, and `originHeader`.
+- `stack_diff` highlights config-vs-runtime drift using discovered compose files and current containers.
+- `stack_timeline` summarizes recent lifecycle, warning, and error events without dumping full logs.
+- `stack_smoke_test` provides a fast post-change verdict before or after `stack_recreate_component`.
 - `stack_recreate_component` should be called with `dryRun=true` before real execution.
 - Secret redaction is applied to all tool responses before they are returned.
 - Audit and error logs are optional and can be configured with `DOCKER_DOCTOR_AUDIT_LOG_PATH` and `DOCKER_DOCTOR_ERROR_LOG_PATH`.
@@ -111,6 +117,32 @@ env = {
 - Error logs are written as JSON Lines and capture warning/error/critical events, including unhandled exceptions.
 - In debug mode, the error log also captures debug-level diagnostic messages for startup and Docker access operations.
 - Startup lifecycle phases such as `builder_created`, `services_registered`, `mcp_registered`, `host_built`, `run_starting`, and `startup_failure` are logged to help diagnose MCP handshake failures like `connection closed: initialize response`.
+
+## Suggested Workflows
+
+### Drift diagnosis
+
+```text
+stack_discover(project)         → find compose files and runtime services
+stack_diff(project)             → detect runtime drift from compose intent
+stack_validate(project)         → confirm whether drift caused active failures
+```
+
+### Recent incident triage
+
+```text
+stack_health_summary(project)   → identify unhealthy services
+stack_timeline(project)         → see recent lifecycle and error events
+stack_recent_errors(project)    → inspect clustered repeated failures
+```
+
+### Post-change verification
+
+```text
+stack_smoke_test(project)       → fast pass/degraded/fail verdict
+stack_health_summary(project)   → inspect detailed service state
+stack_http_probe(url)           → verify user-facing endpoint behavior
+```
 
 ## Project Structure
 

@@ -72,12 +72,13 @@ Instead of forcing agents to run many shell commands (`docker ps`, `docker logs`
 |---|-----------|---------|------------|
 | 10 | `stack_recreate_component` | Safe service recreate (stop → remove → recreate) | `project`, `service`, `dryRun?` |
 
-### 4.3 Post-MVP Tools (Planned)
+### 4.3 Additional Implemented Tools
 
-| Tool Name | Purpose |
-|-----------|---------|
-| `stack_diff` | Compare running state vs compose file expectations |
-| `stack_timeline` | Lightweight event timeline (starts, stops, OOMs, health transitions) |
+| Tool Name | Purpose | Parameters |
+|-----------|---------|------------|
+| `stack_diff` | Compare running state vs compose-file expectations and highlight drift in services, images, ports, networks, dependencies, and healthchecks | `project` |
+| `stack_timeline` | Lightweight event timeline derived from container metadata and recent logs | `project`, `tailLines?`, `maxEvents?` |
+| `stack_smoke_test` | Compact post-change verification across health, dependency connectivity, and HTTP reachability | `project` |
 
 ## 5. Response Contract
 
@@ -247,6 +248,9 @@ docker-doctor-mcp/
 - [x] Domain adapter implementations (Postgres, Nginx, Redis)
 - [x] Docker image build and publishing
 - [x] Documentation and examples
+- [x] `stack_diff` drift diagnostics
+- [x] `stack_timeline` lightweight incident history
+- [x] `stack_smoke_test` post-change verification
 
 ## 15. Current Implementation Notes
 
@@ -256,3 +260,6 @@ docker-doctor-mcp/
 - `stack_http_probe` supports optional method and header overrides for origin and host diagnostics.
 - `stack_validate` combines service health, recent error patterns, dependency connectivity, and lightweight HTTP probing.
 - `stack_fix_suggestions` includes confidence values and connectivity-driven remediation hints.
+- `stack_diff` compares compose intent with runtime state using discovered compose files and current service metadata.
+- `stack_timeline` extracts recent service start, restart, warning, lifecycle, and error events into a compact sequence.
+- `stack_smoke_test` provides a single fast pass/degraded/fail verdict after changes or recreates.

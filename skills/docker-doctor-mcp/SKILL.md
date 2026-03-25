@@ -2,19 +2,20 @@
 name: docker-doctor-mcp
 description: >-
   Workflow for diagnosing and operating Docker and Docker Compose stacks using the
-  docker-doctor MCP server (10 tools). Use when working with Docker containers, Compose
+  docker-doctor MCP server (13 tools). Use when working with Docker containers, Compose
   stacks, or container networking and you need: stack discovery, health summaries,
   error log clustering, connectivity checks, HTTP probing, config analysis, validation,
-  fix suggestions, or safe service recreation. Prefer these MCP tools over raw docker CLI
-  commands — they return compact structured JSON with evidence-backed diagnostics, saving
-  tokens and round trips. Triggers: any Docker troubleshooting task including diagnosing
-  restart loops, connectivity failures, DNS vs TCP vs app-layer issues, health validation
-  after changes, compose config review, or safe service restarts.
+  fix suggestions, drift detection, incident timelines, smoke tests, or safe service
+  recreation. Prefer these MCP tools over raw docker CLI commands — they return compact
+  structured JSON with evidence-backed diagnostics, saving tokens and round trips.
+  Triggers: any Docker troubleshooting task including diagnosing restart loops,
+  connectivity failures, DNS vs TCP vs app-layer issues, health validation after
+  changes, compose config review, drift analysis, or safe service restarts.
 ---
 
 # Docker Doctor MCP
 
-10 tools for Docker and Docker Compose diagnostics. Prefer these over raw `docker` CLI commands.
+13 tools for Docker and Docker Compose diagnostics. Prefer these over raw `docker` CLI commands.
 
 ## Decision Tree — Which Tool Do I Need?
 
@@ -33,8 +34,14 @@ I need to...
 │   └── HTTP endpoint probe          → stack_http_probe
 ├── review configuration
 │   └── compact compose summary      → stack_config_summary
+├── compare intent vs runtime
+│   └── detect runtime drift         → stack_diff
+├── inspect recent incident history
+│   └── compact event timeline       → stack_timeline
 ├── validate setup
 │   └── detect misconfigurations     → stack_validate
+├── verify after a change
+│   └── compact pass/fail verdict    → stack_smoke_test
 ├── get fix recommendations
 │   └── prioritized suggestions      → stack_fix_suggestions
 └── remediate
@@ -48,12 +55,14 @@ I need to...
 2. stack_discover               → What stacks/services exist?
 3. stack_health_summary         → Which services are unhealthy/restarting?
 4. stack_recent_errors          → What errors are in the logs?
-5. stack_connectivity_matrix    → Can services reach each other?
-6. stack_http_probe             → Do HTTP endpoints respond correctly?
-7. stack_validate               → Are there config or reachability problems?
-8. stack_fix_suggestions        → What should be fixed and how?
-9. stack_recreate_component     → Apply the fix (dry-run first)
-10. stack_health_summary        → Verify the fix worked
+5. stack_timeline               → What happened most recently?
+6. stack_connectivity_matrix    → Can services reach each other?
+7. stack_http_probe             → Do HTTP endpoints respond correctly?
+8. stack_validate               → Are there config or reachability problems?
+9. stack_fix_suggestions        → What should be fixed and how?
+10. stack_smoke_test            → Did the change actually help?
+11. stack_recreate_component    → Apply the fix (dry-run first)
+12. stack_health_summary        → Verify the fix worked
 ```
 
 ## Response Envelope
@@ -121,6 +130,22 @@ Compact `docker-compose.yml` summary: services, images, ports, env keys, volumes
 Validation rules for service health, missing healthchecks, port conflicts, dependency connectivity, recent log errors, and lightweight HTTP reachability.
 - `project` (required) — Compose project name
 
+### stack_diff
+Detect drift between compose-file intent and runtime state.
+Highlights missing or extra services, image drift, port drift, network drift, dependency drift, and missing healthchecks at runtime.
+- `project` (required) — Compose project name
+
+### stack_timeline
+Compact recent event timeline using service metadata and recent logs.
+Includes starts, restarts, warnings, lifecycle hints, and errors.
+- `project` (required) — Compose project name
+- `tailLines` (optional, default `80`) — recent log lines to inspect per service
+- `maxEvents` (optional, default `20`) — maximum returned timeline events
+
+### stack_smoke_test
+Compact post-change verification across stack health, dependency connectivity, and likely HTTP endpoints.
+- `project` (required) — Compose project name
+
 ### stack_fix_suggestions
 Prioritized fix suggestions with evidence, remediation steps, safety levels, and confidence.
 - `project` (required) — Compose project name
@@ -162,6 +187,7 @@ stack_validate(project)                                    → check config and 
 
 ### Post-fix verification
 ```text
+stack_smoke_test(project)                                  → quick pass/degraded/fail verdict
 stack_recreate_component(project, service, dryRun=true)   → preview
 stack_recreate_component(project, service, dryRun=false)  → apply
 stack_health_summary(project)                             → verify healthy
