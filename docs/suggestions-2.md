@@ -2,6 +2,8 @@
 
 # Docker Doctor MCP — C# Implementation Plan & Suggestions
 
+> Archived planning document: this file contains design ideas and stretch suggestions, not the authoritative shipped feature list. See `README.md` and `docs/app-requirements-final.md` for the current implementation surface.
+
 Based on the full `app-requirements.md`, here's a comprehensive plan for building **`docker-doctor-mcp`** in C#, plus my suggestions to improve and complete the design.
 
 ---

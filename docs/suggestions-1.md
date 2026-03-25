@@ -1,5 +1,7 @@
 # Docker Doctor MCP — Product Requirements
 
+> Archived planning document: this file captures early product intent and brainstorming. The current implemented contract is described in `README.md` and `docs/app-requirements-final.md`.
+
 ## 1. Document Purpose
 
 This document defines the product requirements for **`docker-doctor-mcp`**, a public Model Context Protocol (MCP) server focused on Docker and Docker Compose diagnostics, health analysis, connectivity verification, and operator-safe remediation support.

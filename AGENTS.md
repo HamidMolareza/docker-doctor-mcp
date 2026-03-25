@@ -1,7 +1,7 @@
 # AGENTS.md — Docker Doctor MCP
 
 ## Project Overview
-This is a .NET 9 MCP server for Docker diagnostics. It uses stdio transport and provides structured JSON responses to AI agents.
+This is a `.NET 10` MCP server for Docker diagnostics. It uses stdio transport and returns structured, redacted `DockerDoctorResponse<T>` envelopes to AI agents.
 
 ## Build & Test
 ```bash
@@ -10,22 +10,32 @@ dotnet test tests/DockerDoctor.Tests/DockerDoctor.Tests.csproj
 ```
 
 ## Code Conventions
-- Target framework: `net9.0`
+- Target framework: `net10.0`
 - Nullable reference types: enabled everywhere
-- Use `init` properties on models (records or classes with `{ get; init; }`)
-- JSON property names: `snake_case` via `[JsonPropertyName]`
-- MCP tools: one class per tool in `src/DockerDoctor.Mcp/Tools/`
-- Tool classes use `[McpServerToolType]` and `[McpServerTool]` attributes
-- All tool methods return `DockerDoctorResponse<T>` for a consistent envelope
-- Secrets must be redacted via `ISecretRedactor` before returning responses
-- Mutating tools must support a `dryRun` parameter (default: `false`)
+- Prefer `init` properties on models and response DTOs
+- JSON property names use `snake_case` via `[JsonPropertyName]`
+- Keep one MCP tool class per file in `src/DockerDoctor.Mcp/Tools/`
+- Tool classes use `[McpServerToolType]` and `[McpServerTool]`
+- All tool methods return `DockerDoctorResponse<T>`
+- Mutating tools must expose a `dryRun` parameter with a safe default
 
 ## Architecture Layers
-1. **DockerDoctor.Core** — Models, abstractions (`IDockerAccessLayer`, `IDomainAdapter`, `ISecretRedactor`), enums
-2. **DockerDoctor.Infrastructure** — Docker.DotNet integration, compose parser, domain adapters, secret redactor
-3. **DockerDoctor.Mcp** — MCP server entry point, tool implementations, middleware
+1. **DockerDoctor.Core** — Models, enums, and abstractions such as `IDockerAccessLayer`, `IDomainAdapter`, and `ISecretRedactor`
+2. **DockerDoctor.Infrastructure** — Docker access, compose parsing, domain adapters, and secret redaction
+3. **DockerDoctor.Mcp** — MCP entry point, tool implementations, and response/middleware pipeline
+
+## Response Pipeline
+- `DockerDoctorResponseFactory` creates consistent response envelopes and token metadata
+- secret redaction runs as post-processing before responses are returned
+- all final responses should carry `secrets_redacted: true`
+
+## Tool Surface
+- Read-only tools: `docker_host_summary`, `stack_discover`, `stack_health_summary`, `stack_recent_errors`, `stack_connectivity_matrix`, `stack_http_probe`, `stack_config_summary`, `stack_validate`, `stack_fix_suggestions`
+- Mutating tool: `stack_recreate_component`
+- `stack_http_probe` supports optional `method`, `hostHeader`, and `originHeader`
+- `stack_recreate_component` should be exercised with `dryRun=true` before real execution
 
 ## Safety
-- Read-only tools: no confirmation needed
-- Mutating tools (`stack_recreate_component`): support `dryRun` parameter
-- All responses have `secrets_redacted: true` after post-processing
+- Read-only tools require no extra confirmation
+- Mutating operations must remain scoped to single-service recreation
+- redact secrets before returning any evidence, suggestions, or embedded data

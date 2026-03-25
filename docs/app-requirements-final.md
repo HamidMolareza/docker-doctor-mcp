@@ -10,7 +10,7 @@ Instead of forcing agents to run many shell commands (`docker ps`, `docker logs`
 
 | Component | Choice | Rationale |
 |-----------|--------|-----------|
-| Runtime | .NET 9 / C# 13 | Strong typing, AOT support, Docker.DotNet ecosystem |
+| Runtime | .NET 10 / C# 13 | Strong typing, modern SDK support, Docker.DotNet ecosystem |
 | MCP SDK | ModelContextProtocol (NuGet) | Official .NET MCP SDK with stdio transport |
 | Docker API | Docker.DotNet SDK | Structured API access, no shell parsing |
 | Compose parsing | YamlDotNet | Parse docker-compose.yml into structured data |
@@ -61,7 +61,7 @@ Instead of forcing agents to run many shell commands (`docker ps`, `docker logs`
 | 3 | `stack_health_summary` | Aggregated health status for all services in a stack | `project` |
 | 4 | `stack_recent_errors` | Extract and cluster recent error patterns from logs | `project`, `tailLines?` |
 | 5 | `stack_connectivity_matrix` | DNS/TCP connectivity matrix between service pairs | `project` |
-| 6 | `stack_http_probe` | HTTP probe with status code, timing, headers, body preview | `url` |
+| 6 | `stack_http_probe` | HTTP probe with status code, timing, headers, body preview, and interpretation hints | `url`, `method?`, `hostHeader?`, `originHeader?` |
 | 7 | `stack_config_summary` | Compact docker-compose.yml summary | `composeFile` |
 | 8 | `stack_validate` | Validation rules: missing healthchecks, port conflicts, network issues | `project` |
 | 9 | `stack_fix_suggestions` | Prioritized fix suggestions with evidence and remediation steps | `project` |
@@ -215,7 +215,7 @@ docker-doctor-mcp/
 
 ## 14. Implementation Roadmap
 
-### Phase 1: Foundation (Current)
+### Phase 1: Foundation
 - [x] Project structure and solution setup
 - [x] Core models and abstractions
 - [x] Infrastructure stubs (Docker access layer, adapters, security)
@@ -223,27 +223,36 @@ docker-doctor-mcp/
 - [x] Test project with initial tests
 
 ### Phase 2: Core Tools
-- [ ] Implement `DockerAccessLayer` with Docker.DotNet SDK
-- [ ] Implement `ComposeFileParser` with YamlDotNet
-- [ ] Implement `docker_host_summary` tool
-- [ ] Implement `stack_discover` tool
-- [ ] Implement `stack_health_summary` tool
+- [x] Implement `DockerAccessLayer` with Docker.DotNet SDK
+- [x] Implement `ComposeFileParser` with YamlDotNet
+- [x] Implement `docker_host_summary` tool
+- [x] Implement `stack_discover` tool
+- [x] Implement `stack_health_summary` tool
 
 ### Phase 3: Diagnostics
-- [ ] Implement log error clustering (`stack_recent_errors`)
-- [ ] Implement connectivity matrix (`stack_connectivity_matrix`)
-- [ ] Implement HTTP probe (`stack_http_probe`)
-- [ ] Implement config summary (`stack_config_summary`)
+- [x] Implement log error clustering (`stack_recent_errors`)
+- [x] Implement connectivity matrix (`stack_connectivity_matrix`)
+- [x] Implement HTTP probe (`stack_http_probe`)
+- [x] Implement config summary (`stack_config_summary`)
 
 ### Phase 4: Intelligence
-- [ ] Implement validation rules engine (`stack_validate`)
-- [ ] Implement fix suggestion engine (`stack_fix_suggestions`)
-- [ ] Implement safe recreate with dry-run (`stack_recreate_component`)
-- [ ] Wire up secret redaction middleware end-to-end
+- [x] Implement validation rules engine (`stack_validate`)
+- [x] Implement fix suggestion engine (`stack_fix_suggestions`)
+- [x] Implement safe recreate with dry-run (`stack_recreate_component`)
+- [x] Wire up secret redaction middleware end-to-end
 
 ### Phase 5: Polish
 - [ ] Integration tests with Docker-in-Docker
-- [ ] Token budget tracking and reporting
-- [ ] Domain adapter implementations (Postgres, Nginx, Redis)
-- [ ] Docker image build and publishing
-- [ ] Documentation and examples
+- [x] Token budget tracking and reporting
+- [x] Domain adapter implementations (Postgres, Nginx, Redis)
+- [x] Docker image build and publishing
+- [x] Documentation and examples
+
+## 15. Current Implementation Notes
+
+- `docker_host_summary` reports daemon availability and attempts to read Docker Compose version when available.
+- `stack_health_summary` includes running state, classification, ports, restart counts, and exit code context.
+- `stack_connectivity_matrix` exposes DNS/TCP outcome details plus `likely_layer`.
+- `stack_http_probe` supports optional method and header overrides for origin and host diagnostics.
+- `stack_validate` combines service health, recent error patterns, dependency connectivity, and lightweight HTTP probing.
+- `stack_fix_suggestions` includes confidence values and connectivity-driven remediation hints.
