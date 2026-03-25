@@ -51,6 +51,16 @@ internal static partial class ToolAnalysisHelpers
         return ports.OrderBy(port => port).ToList();
     }
 
+    public static List<int> ExtractConfiguredTargetPorts(ServiceConfigEntry service)
+    {
+        return ExtractConfiguredPorts(service.Ports, usePublishedPort: false);
+    }
+
+    public static List<int> ExtractConfiguredPublishedPorts(ServiceConfigEntry service)
+    {
+        return ExtractConfiguredPorts(service.Ports, usePublishedPort: true);
+    }
+
     public static List<int> ExtractLikelyHttpPorts(ServiceInfo service)
     {
         var candidates = ExtractPublishedPorts(service)
@@ -185,33 +195,78 @@ internal static partial class ToolAnalysisHelpers
         return [];
     }
 
-    [GeneratedRegex(@"(?<public>\d+)->(?<private>\d+)/(tcp|udp)$", RegexOptions.IgnoreCase)]
-    private static partial Regex PublishedPortPattern();
+    private static List<int> ExtractConfiguredPorts(IEnumerable<string> ports, bool usePublishedPort)
+    {
+        var values = new HashSet<int>();
 
-    [GeneratedRegex(@"(?:(?<public>\d+)->)?(?<private>\d+)/(tcp|udp)$", RegexOptions.IgnoreCase)]
-    private static partial Regex PortPattern();
+        foreach (var port in ports)
+        {
+            var mapping = ParseConfiguredPortMapping(port);
+            var candidate = usePublishedPort ? mapping.PublicPort : mapping.PrivatePort;
+            if (candidate.HasValue)
+            {
+                values.Add(candidate.Value);
+            }
+        }
 
-    [GeneratedRegex(@"(?<port>\d+)$", RegexOptions.IgnoreCase)]
-    private static partial Regex FallbackPortPattern();
+        return values.OrderBy(port => port).ToList();
+    }
 
-    [GeneratedRegex(@"^(?<timestamp>\d{4}-\d{2}-\d{2}[T ][^ ]+)\s+(?<message>.+)$", RegexOptions.IgnoreCase)]
-    private static partial Regex TimestampedLinePattern();
+    private static (int? PublicPort, int? PrivatePort) ParseConfiguredPortMapping(string raw)
+    {
+        var normalized = raw.Split('/', 2, StringSplitOptions.TrimEntries)[0];
+        var segments = normalized
+            .Split(':', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .ToList();
 
-    [GeneratedRegex(@"\b(error|exception|fatal|panic|refused|timeout|denied|failed|traceback)\b", RegexOptions.IgnoreCase)]
-    private static partial Regex ErrorKeywordPattern();
+        if (segments.Count == 1 && int.TryParse(segments[0], out var directPort))
+        {
+            return (directPort, directPort);
+        }
 
-    [GeneratedRegex(@"\b(fatal|panic|critical|segmentation fault|oom)\b", RegexOptions.IgnoreCase)]
-    private static partial Regex CriticalKeywordPattern();
+        if (segments.Count >= 2)
+        {
+            var privateCandidate = segments[^1];
+            var publicCandidate = segments[^2];
 
-    [GeneratedRegex(@"\b(warn|warning|deprecated)\b", RegexOptions.IgnoreCase)]
-    private static partial Regex WarningKeywordPattern();
+            if (int.TryParse(publicCandidate, out var publicPort)
+                && int.TryParse(privateCandidate, out var privatePort))
+            {
+                return (publicPort, privatePort);
+            }
+        }
 
-    [GeneratedRegex(@"[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", RegexOptions.IgnoreCase)]
-    private static partial Regex GuidPattern();
+        return (null, null);
+    }
 
-    [GeneratedRegex(@"\d+")]
-    private static partial Regex NumberPattern();
+    private static Regex PublishedPortPattern() => PublishedPortPatternRegex;
 
-    [GeneratedRegex(@"\s+")]
-    private static partial Regex WhitespacePattern();
+    private static Regex PortPattern() => PortPatternRegex;
+
+    private static Regex FallbackPortPattern() => FallbackPortPatternRegex;
+
+    private static Regex TimestampedLinePattern() => TimestampedLinePatternRegex;
+
+    private static Regex ErrorKeywordPattern() => ErrorKeywordPatternRegex;
+
+    private static Regex CriticalKeywordPattern() => CriticalKeywordPatternRegex;
+
+    private static Regex WarningKeywordPattern() => WarningKeywordPatternRegex;
+
+    private static Regex GuidPattern() => GuidPatternRegex;
+
+    private static Regex NumberPattern() => NumberPatternRegex;
+
+    private static Regex WhitespacePattern() => WhitespacePatternRegex;
+
+    private static readonly Regex PublishedPortPatternRegex = new(@"(?<public>\d+)->(?<private>\d+)/(tcp|udp)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex PortPatternRegex = new(@"(?:(?<public>\d+)->)?(?<private>\d+)/(tcp|udp)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex FallbackPortPatternRegex = new(@"(?<port>\d+)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex TimestampedLinePatternRegex = new(@"^(?<timestamp>\d{4}-\d{2}-\d{2}[T ][^ ]+)\s+(?<message>.+)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex ErrorKeywordPatternRegex = new(@"\b(error|exception|fatal|panic|refused|timeout|denied|failed|traceback)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex CriticalKeywordPatternRegex = new(@"\b(fatal|panic|critical|segmentation fault|oom)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex WarningKeywordPatternRegex = new(@"\b(warn|warning|deprecated)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex GuidPatternRegex = new(@"[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex NumberPatternRegex = new(@"\d+", RegexOptions.Compiled);
+    private static readonly Regex WhitespacePatternRegex = new(@"\s+", RegexOptions.Compiled);
 }

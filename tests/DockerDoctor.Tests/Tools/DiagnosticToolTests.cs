@@ -230,6 +230,84 @@ public sealed class DiagnosticToolTests
     }
 
     [Fact]
+    public async Task StackDiffTool_DetectsComposeAndRuntimeDrift()
+    {
+        var composeFile = Path.Combine(Path.GetTempPath(), $"docker-doctor-diff-{Guid.NewGuid():N}.yml");
+        await File.WriteAllTextAsync(
+            composeFile,
+            """
+            services:
+              api:
+                image: demo-api:1.0
+                ports:
+                  - "8080:80"
+                networks:
+                  - demo_default
+                depends_on:
+                  - db
+                healthcheck:
+                  test: ["CMD", "curl", "-f", "http://localhost/health"]
+              db:
+                image: postgres:16
+                ports:
+                  - "5432:5432"
+            """);
+
+        try
+        {
+            var docker = new Mock<IDockerAccessLayer>();
+            docker.Setup(access => access.DiscoverStacksAsync("demo", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(
+                [
+                    new StackInfo
+                    {
+                        ProjectName = "demo",
+                        ComposeFiles = [composeFile],
+                    },
+                ]);
+            docker.Setup(access => access.GetServicesAsync("demo", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(
+                [
+                    new ServiceInfo
+                    {
+                        Name = "api",
+                        Image = "demo-api:2.0",
+                        Ports = ["0.0.0.0:9090->80/tcp"],
+                        Networks = ["other_default"],
+                        DependsOn = [],
+                        Health = HealthStatus.NoHealthcheck,
+                    },
+                    new ServiceInfo
+                    {
+                        Name = "worker",
+                        Image = "demo-worker:latest",
+                        Ports = ["8081/tcp"],
+                        Networks = ["demo_default"],
+                        Health = HealthStatus.Healthy,
+                    },
+                ]);
+
+            var tool = new StackDiffTool();
+            var parser = new ComposeFileParser();
+
+            var response = await tool.ExecuteAsync(TestResponseFactory.Create(), docker.Object, parser, "demo", CancellationToken.None);
+
+            response.Data.Should().NotBeNull();
+            response.Data!.DriftDetected.Should().BeTrue();
+            response.Data.Findings.Should().Contain(finding => finding.Rule == "missing_in_runtime" && finding.Service == "db");
+            response.Data.Findings.Should().Contain(finding => finding.Rule == "unexpected_runtime_service" && finding.Service == "worker");
+            response.Data.Findings.Should().Contain(finding => finding.Rule == "image_drift" && finding.Service == "api");
+            response.Data.Findings.Should().Contain(finding => finding.Rule == "published_port_drift" && finding.Service == "api");
+            response.Data.Findings.Should().Contain(finding => finding.Rule == "network_drift" && finding.Service == "api");
+            response.Data.Findings.Should().Contain(finding => finding.Rule == "healthcheck_missing_runtime" && finding.Service == "api");
+        }
+        finally
+        {
+            File.Delete(composeFile);
+        }
+    }
+
+    [Fact]
     public async Task StackConnectivityMatrixTool_ReturnsDerivedConnectivityChecks()
     {
         var docker = new Mock<IDockerAccessLayer>();
