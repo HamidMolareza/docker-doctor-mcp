@@ -201,6 +201,54 @@ public sealed class DiagnosticToolTests
     }
 
     [Fact]
+    public async Task StackConnectivityMatrixTool_ReturnsDerivedConnectivityChecks()
+    {
+        var docker = new Mock<IDockerAccessLayer>();
+        docker.Setup(access => access.GetServicesAsync("demo", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new ServiceInfo
+                {
+                    Name = "api",
+                    ContainerId = "svc-api",
+                    Image = "demo-api",
+                    Status = "running",
+                    Health = HealthStatus.Healthy,
+                    DependsOn = ["db"],
+                },
+                new ServiceInfo
+                {
+                    Name = "db",
+                    Image = "postgres:16",
+                    Status = "running",
+                    Health = HealthStatus.Healthy,
+                    Ports = ["5432/tcp"],
+                },
+            ]);
+        docker.Setup(access => access.CheckConnectivityAsync("svc-api", "db", 5432, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ConnectivityResult
+            {
+                SourceService = "api",
+                TargetService = "db",
+                TargetPort = 5432,
+                Status = ConnectivityStatus.Reachable,
+                Resolves = true,
+                TcpReachable = true,
+                LikelyLayer = "network",
+            });
+
+        var tool = new StackConnectivityMatrixTool();
+
+        var response = await tool.ExecuteAsync(TestResponseFactory.Create(), docker.Object, "demo", CancellationToken.None);
+
+        response.Data.Should().NotBeNull();
+        response.Data!.Results.Should().ContainSingle();
+        response.Data.Results[0].TargetService.Should().Be("db");
+        response.Data.Results[0].TargetPort.Should().Be(5432);
+        response.Data.UnreachablePairs.Should().Be(0);
+    }
+
+    [Fact]
     public async Task StackConfigSummaryTool_ReturnsRestartPolicyAndHealthcheckData()
     {
         var composeFile = Path.Combine(Path.GetTempPath(), $"docker-doctor-config-{Guid.NewGuid():N}.yml");
@@ -236,5 +284,35 @@ public sealed class DiagnosticToolTests
         {
             File.Delete(composeFile);
         }
+    }
+
+    [Fact]
+    public async Task StackRecreateComponentTool_ForwardsDryRunRequest()
+    {
+        var docker = new Mock<IDockerAccessLayer>();
+        docker.Setup(access => access.RecreateServiceAsync("demo", "api", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RecreateResult
+            {
+                Service = "api",
+                DryRun = true,
+                ActionsTaken = ["Would stop container", "Would recreate service"],
+                PreviousStatus = "running",
+                ValidationSummary = "Dry-run completed.",
+            });
+
+        var tool = new StackRecreateComponentTool();
+
+        var response = await tool.ExecuteAsync(
+            TestResponseFactory.Create(),
+            docker.Object,
+            "demo",
+            "api",
+            true,
+            CancellationToken.None);
+
+        response.Data.Should().NotBeNull();
+        response.Data!.Service.Should().Be("api");
+        response.Data.DryRun.Should().BeTrue();
+        response.Data.ActionsTaken.Should().Contain("Would recreate service");
     }
 }
