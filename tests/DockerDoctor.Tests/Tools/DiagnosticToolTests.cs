@@ -344,6 +344,65 @@ public sealed class DiagnosticToolTests
     }
 
     [Fact]
+    public async Task StackSmokeTestTool_ReturnsPassForHealthyReachableStack()
+    {
+        var docker = new Mock<IDockerAccessLayer>();
+        docker.Setup(access => access.GetServicesAsync("demo", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new ServiceInfo
+                {
+                    Name = "api",
+                    ContainerId = "svc-api",
+                    Image = "demo-api:latest",
+                    DependsOn = ["db"],
+                    Ports = ["0.0.0.0:8080->80/tcp"],
+                    Health = HealthStatus.Healthy,
+                },
+                new ServiceInfo
+                {
+                    Name = "db",
+                    ContainerId = "svc-db",
+                    Image = "postgres:16",
+                    Ports = ["5432/tcp"],
+                    Health = HealthStatus.Healthy,
+                },
+            ]);
+        docker.Setup(access => access.GetHealthSummaryAsync("demo", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HealthSummary
+            {
+                OverallStatus = HealthStatus.Healthy,
+            });
+        docker.Setup(access => access.CheckConnectivityAsync("svc-api", "db", 5432, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ConnectivityResult
+            {
+                SourceService = "api",
+                TargetService = "db",
+                TargetPort = 5432,
+                Status = ConnectivityStatus.Reachable,
+            });
+        docker.Setup(access => access.HttpProbeAsync("http://localhost:8080/", "GET", null, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HttpProbeResult
+            {
+                Service = "api",
+                Method = "GET",
+                Url = "http://localhost:8080/",
+                StatusCode = 200,
+                Interpretation = "Application responded successfully.",
+            });
+
+        var tool = new StackSmokeTestTool();
+
+        var response = await tool.ExecuteAsync(TestResponseFactory.Create(), docker.Object, "demo", CancellationToken.None);
+
+        response.Data.Should().NotBeNull();
+        response.Data!.Status.Should().Be("pass");
+        response.Data.Checks.Should().Contain(check => check.Name == "stack_health" && check.Status == "pass");
+        response.Data.Checks.Should().Contain(check => check.Name == "dependency_connectivity" && check.Status == "pass");
+        response.Data.Checks.Should().Contain(check => check.Name == "http_probe" && check.Status == "pass");
+    }
+
+    [Fact]
     public async Task StackConnectivityMatrixTool_ReturnsDerivedConnectivityChecks()
     {
         var docker = new Mock<IDockerAccessLayer>();
