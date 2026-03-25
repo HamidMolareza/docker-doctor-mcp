@@ -34,6 +34,9 @@ public class HttpProbeResult
     [JsonPropertyName("headers")]
     public Dictionary<string, string>? Headers { get; init; }
 
+    [JsonPropertyName("request_headers")]
+    public Dictionary<string, string>? RequestHeaders { get; init; }
+
     [JsonPropertyName("error")]
     public string? Error { get; init; }
 

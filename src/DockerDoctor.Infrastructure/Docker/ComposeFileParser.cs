@@ -9,9 +9,9 @@ namespace DockerDoctor.Infrastructure.Docker;
 public class ComposeFileParser
 {
     /// <summary>
-    /// Parse a compose file and return the raw service definitions.
+    /// Parse a compose file and return the full document model.
     /// </summary>
-    public Dictionary<string, ComposeServiceDefinition> Parse(string composeFilePath)
+    public ComposeDocument ParseDocument(string composeFilePath)
     {
         if (string.IsNullOrWhiteSpace(composeFilePath))
         {
@@ -29,12 +29,16 @@ public class ComposeFileParser
 
         if (yaml.Documents.Count == 0 || yaml.Documents[0].RootNode is not YamlMappingNode root)
         {
-            return new Dictionary<string, ComposeServiceDefinition>(StringComparer.OrdinalIgnoreCase);
+            return new ComposeDocument();
         }
 
+        var networkDefinitions = GetNetworkDefinitions(root);
         if (!TryGetMapping(root, "services", out var servicesNode))
         {
-            return new Dictionary<string, ComposeServiceDefinition>(StringComparer.OrdinalIgnoreCase);
+            return new ComposeDocument
+            {
+                Networks = networkDefinitions,
+            };
         }
 
         var services = new Dictionary<string, ComposeServiceDefinition>(StringComparer.OrdinalIgnoreCase);
@@ -56,12 +60,25 @@ public class ComposeFileParser
                 Environment = GetEnvironment(serviceNode),
                 Volumes = GetVolumes(serviceNode),
                 Networks = GetNetworks(serviceNode),
+                NetworkMode = GetScalarValue(serviceNode, "network_mode"),
                 DependsOn = GetDependsOn(serviceNode),
                 Healthcheck = GetHealthcheck(serviceNode),
             };
         }
 
-        return services;
+        return new ComposeDocument
+        {
+            Services = services,
+            Networks = networkDefinitions,
+        };
+    }
+
+    /// <summary>
+    /// Parse a compose file and return the raw service definitions.
+    /// </summary>
+    public Dictionary<string, ComposeServiceDefinition> Parse(string composeFilePath)
+    {
+        return ParseDocument(composeFilePath).Services;
     }
 
     private static bool TryGetMapping(YamlMappingNode node, string key, out YamlMappingNode mapping)
@@ -233,6 +250,54 @@ public class ComposeFileParser
         return GetStringList(serviceNode, "networks");
     }
 
+    private static Dictionary<string, ComposeNetworkDefinition> GetNetworkDefinitions(YamlMappingNode root)
+    {
+        if (!TryGetMapping(root, "networks", out var networksNode))
+        {
+            return new Dictionary<string, ComposeNetworkDefinition>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        var definitions = new Dictionary<string, ComposeNetworkDefinition>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in networksNode.Children)
+        {
+            var networkKey = GetScalarValue(entry.Key);
+            if (string.IsNullOrWhiteSpace(networkKey))
+            {
+                continue;
+            }
+
+            var definition = new ComposeNetworkDefinition
+            {
+                Key = networkKey,
+            };
+
+            if (entry.Value is YamlMappingNode mapping)
+            {
+                definition.Name = GetScalarValue(mapping, "name");
+                definition.External = ParseExternalFlag(mapping);
+            }
+
+            definitions[networkKey] = definition;
+        }
+
+        return definitions;
+    }
+
+    private static bool ParseExternalFlag(YamlMappingNode node)
+    {
+        if (!node.Children.TryGetValue(new YamlScalarNode("external"), out var externalNode))
+        {
+            return false;
+        }
+
+        return externalNode switch
+        {
+            YamlScalarNode scalar when bool.TryParse(scalar.Value, out var result) => result,
+            YamlMappingNode => true,
+            _ => false,
+        };
+    }
+
     private static List<string>? GetDependsOn(YamlMappingNode serviceNode)
     {
         if (!serviceNode.Children.TryGetValue(new YamlScalarNode("depends_on"), out var dependsOnNode))
@@ -294,8 +359,22 @@ public class ComposeServiceDefinition
     public Dictionary<string, string>? Environment { get; set; }
     public List<string>? Volumes { get; set; }
     public List<string>? Networks { get; set; }
+    public string? NetworkMode { get; set; }
     public List<string>? DependsOn { get; set; }
     public ComposeHealthcheck? Healthcheck { get; set; }
+}
+
+public class ComposeDocument
+{
+    public Dictionary<string, ComposeServiceDefinition> Services { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, ComposeNetworkDefinition> Networks { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public class ComposeNetworkDefinition
+{
+    public string Key { get; set; } = "";
+    public string? Name { get; set; }
+    public bool External { get; set; }
 }
 
 public class ComposeHealthcheck

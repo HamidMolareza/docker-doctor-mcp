@@ -104,9 +104,12 @@ env = {
 ## Notes
 
 - `stack_http_probe` accepts optional `method`, `hostHeader`, and `originHeader`.
+- `stack_http_probe` now returns `request_headers` so header-sensitive behavior can be debugged without guessing what was sent.
 - `stack_diff` highlights config-vs-runtime drift using discovered compose files and current containers.
+- `stack_diff` returns `normalization_notes` that explain how implicit default networks, `network_mode`, external network names, and explicit published ports were normalized before comparison.
 - `stack_timeline` summarizes recent lifecycle, warning, and error events without dumping full logs.
 - `stack_smoke_test` provides a fast post-change verdict before or after `stack_recreate_component`.
+- `stack_smoke_test` now degrades or fails when derived validation findings or repeated recent error patterns indicate the stack is not safely healthy, even if containers are still running.
 - `stack_recreate_component` should be called with `dryRun=true` before real execution.
 - Secret redaction is applied to all tool responses before they are returned.
 - Audit and error logs are optional and can be configured with `DOCKER_DOCTOR_AUDIT_LOG_PATH` and `DOCKER_DOCTOR_ERROR_LOG_PATH`.
@@ -143,6 +146,11 @@ stack_smoke_test(project)       → fast pass/degraded/fail verdict
 stack_health_summary(project)   → inspect detailed service state
 stack_http_probe(url)           → verify user-facing endpoint behavior
 ```
+
+Smoke verdict rules are deterministic:
+- `fail` when blocking validation signals exist, such as repeated error patterns, failing dependencies, or unhealthy services
+- `degraded` when only advisory findings exist, such as missing healthchecks or healthy containers with unresolved warnings
+- `pass` only when health, derived validation, connectivity, and lightweight HTTP checks are all clean
 
 ## Project Structure
 

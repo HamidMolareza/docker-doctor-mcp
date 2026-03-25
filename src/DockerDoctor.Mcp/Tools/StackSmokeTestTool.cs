@@ -36,6 +36,8 @@ public sealed class StackSmokeTestTool
         {
             var health = await docker.GetHealthSummaryAsync(project, ct);
             checks.Add(BuildHealthCheck(health));
+            var validationFindings = await BuildValidationFindingsAsync(docker, services, ct);
+            checks.Add(BuildValidationCheck(validationFindings));
 
             foreach (var service in services.Where(service => !string.IsNullOrWhiteSpace(service.ContainerId)))
             {
@@ -117,7 +119,8 @@ public sealed class StackSmokeTestTool
     {
         var status = health.OverallStatus switch
         {
-            HealthStatus.Healthy => "pass",
+            HealthStatus.Healthy when health.Issues.Count == 0 => "pass",
+            HealthStatus.Healthy => "degraded",
             HealthStatus.Starting or HealthStatus.NoHealthcheck or HealthStatus.Unknown => "degraded",
             _ => "fail",
         };
@@ -132,6 +135,121 @@ public sealed class StackSmokeTestTool
             Status = status,
             Detail = blockers,
         };
+    }
+
+    private static SmokeCheckResult BuildValidationCheck(IReadOnlyCollection<ValidationFinding> findings)
+    {
+        var blockingCount = findings.Count(finding => finding.Severity >= Severity.Error);
+        var warningCount = findings.Count(finding => finding.Severity == Severity.Warning || finding.Severity == Severity.Info);
+
+        var status = blockingCount > 0
+            ? "fail"
+            : warningCount > 0
+                ? "degraded"
+                : "pass";
+
+        var detail = findings.Count == 0
+            ? "No validation findings derived during smoke verification."
+            : $"{findings.Count} derived validation finding(s): {blockingCount} blocking, {warningCount} advisory.";
+
+        return new SmokeCheckResult
+        {
+            Name = "validation",
+            Status = status,
+            Detail = detail,
+        };
+    }
+
+    private static async Task<List<ValidationFinding>> BuildValidationFindingsAsync(
+        IDockerAccessLayer docker,
+        IReadOnlyCollection<ServiceInfo> services,
+        CancellationToken ct)
+    {
+        var findings = new List<ValidationFinding>();
+
+        foreach (var service in services)
+        {
+            if (service.Health == HealthStatus.NoHealthcheck)
+            {
+                findings.Add(new ValidationFinding
+                {
+                    Rule = "missing_healthcheck",
+                    Severity = Severity.Warning,
+                    Service = service.Name,
+                    Message = "Service has no healthcheck configured.",
+                    Remediation = "Add a lightweight readiness probe for safer rollout validation.",
+                });
+            }
+
+            if (service.Health is HealthStatus.Unhealthy or HealthStatus.Exited or HealthStatus.Restarting)
+            {
+                findings.Add(new ValidationFinding
+                {
+                    Rule = "service_health",
+                    Severity = Severity.Error,
+                    Service = service.Name,
+                    Message = $"Service is in a failing state: {service.Health}.",
+                    Remediation = "Inspect logs and fix the startup or health issue before rollout validation.",
+                });
+            }
+
+            if (service.ContainerId is not null)
+            {
+                var logs = await docker.GetContainerLogsAsync(service.ContainerId, 120, ct) ?? [];
+                var topCluster = ToolAnalysisHelpers.ClusterErrorLines(logs).FirstOrDefault();
+                if (topCluster is not null)
+                {
+                    findings.Add(new ValidationFinding
+                    {
+                        Rule = "recent_errors",
+                        Severity = topCluster.Severity,
+                        Service = service.Name,
+                        Message = $"Recent repeated error pattern detected ({topCluster.Count}x): {topCluster.Pattern}",
+                        Remediation = "Inspect recent container logs before treating the service as healthy.",
+                    });
+                }
+            }
+        }
+
+        foreach (var source in services.Where(service => !string.IsNullOrWhiteSpace(service.ContainerId)))
+        {
+            foreach (var dependency in source.DependsOn)
+            {
+                var target = services.FirstOrDefault(candidate => string.Equals(candidate.Name, dependency, StringComparison.OrdinalIgnoreCase));
+                if (target is null)
+                {
+                    findings.Add(new ValidationFinding
+                    {
+                        Rule = "missing_dependency",
+                        Severity = Severity.Error,
+                        Service = source.Name,
+                        Message = $"Dependency '{dependency}' is not present in the discovered stack.",
+                        Remediation = "Verify compose service names and dependency declarations.",
+                    });
+                    continue;
+                }
+
+                foreach (var port in ToolAnalysisHelpers.ExtractTargetPorts(target).Take(1))
+                {
+                    var connectivity = await docker.CheckConnectivityAsync(source.ContainerId!, target.Name, port, ct);
+                    if (connectivity.Status != ConnectivityStatus.Reachable)
+                    {
+                        findings.Add(new ValidationFinding
+                        {
+                            Rule = "dependency_connectivity",
+                            Severity = Severity.Error,
+                            Service = source.Name,
+                            Message = $"Dependency '{target.Name}:{port}' is not reachable ({connectivity.Status}).",
+                            Remediation = "Verify shared networks, service names, and exposed ports.",
+                        });
+                    }
+                }
+            }
+        }
+
+        return findings
+            .DistinctBy(finding => $"{finding.Rule}:{finding.Service}:{finding.Message}", StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     private static string DetermineOverallStatus(IReadOnlyCollection<SmokeCheckResult> checks)

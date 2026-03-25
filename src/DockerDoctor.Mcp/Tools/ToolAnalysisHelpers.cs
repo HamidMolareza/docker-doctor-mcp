@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using DockerDoctor.Core.Enums;
 using DockerDoctor.Core.Models;
+using DockerDoctor.Infrastructure.Docker;
 
 namespace DockerDoctor.Mcp.Tools;
 
@@ -51,14 +52,30 @@ internal static partial class ToolAnalysisHelpers
         return ports.OrderBy(port => port).ToList();
     }
 
-    public static List<int> ExtractConfiguredTargetPorts(ServiceConfigEntry service)
+    public static List<int> ExtractConfiguredTargetPorts(IEnumerable<string>? ports)
     {
-        return ExtractConfiguredPorts(service.Ports, usePublishedPort: false);
+        return ExtractConfiguredPorts(ports ?? [], usePublishedPort: false);
     }
 
-    public static List<int> ExtractConfiguredPublishedPorts(ServiceConfigEntry service)
+    public static List<int> ExtractConfiguredPublishedPorts(IEnumerable<string>? ports)
     {
-        return ExtractConfiguredPorts(service.Ports, usePublishedPort: true);
+        return ExtractConfiguredPorts(ports ?? [], usePublishedPort: true);
+    }
+
+    public static List<int> ExtractPublishedTargetPorts(ServiceInfo service)
+    {
+        var ports = new HashSet<int>();
+
+        foreach (var port in service.Ports)
+        {
+            var match = PublishedPortPattern().Match(port);
+            if (match.Success && int.TryParse(match.Groups["private"].Value, out var privatePort))
+            {
+                ports.Add(privatePort);
+            }
+        }
+
+        return ports.OrderBy(port => port).ToList();
     }
 
     public static List<int> ExtractLikelyHttpPorts(ServiceInfo service)
@@ -254,6 +271,38 @@ internal static partial class ToolAnalysisHelpers
         return [];
     }
 
+    public static List<string> NormalizeExpectedNetworks(
+        string project,
+        ComposeServiceDefinition service,
+        IReadOnlyDictionary<string, ComposeNetworkDefinition> networkDefinitions)
+    {
+        if (!string.IsNullOrWhiteSpace(service.NetworkMode))
+        {
+            return NormalizeNetworkMode(service.NetworkMode);
+        }
+
+        if (service.Networks is null || service.Networks.Count == 0)
+        {
+            return ResolveDefaultNetwork(project, networkDefinitions);
+        }
+
+        return service.Networks
+            .Select(network => ResolveNetworkName(project, network, networkDefinitions))
+            .Where(network => !string.IsNullOrWhiteSpace(network))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(network => network, StringComparer.OrdinalIgnoreCase)
+            .ToList()!;
+    }
+
+    public static List<string> NormalizeRuntimeNetworks(IEnumerable<string> runtimeNetworks)
+    {
+        return runtimeNetworks
+            .Where(network => !string.IsNullOrWhiteSpace(network))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(network => network, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
     private static List<int> ExtractConfiguredPorts(IEnumerable<string> ports, bool usePublishedPort)
     {
         var values = new HashSet<int>();
@@ -269,6 +318,49 @@ internal static partial class ToolAnalysisHelpers
         }
 
         return values.OrderBy(port => port).ToList();
+    }
+
+    private static List<string> NormalizeNetworkMode(string networkMode)
+    {
+        var normalized = networkMode.Trim();
+        return string.IsNullOrWhiteSpace(normalized)
+            ? []
+            : [normalized];
+    }
+
+    private static List<string> ResolveDefaultNetwork(
+        string project,
+        IReadOnlyDictionary<string, ComposeNetworkDefinition> networkDefinitions)
+    {
+        if (networkDefinitions.TryGetValue("default", out var network))
+        {
+            var resolved = ResolveNetworkName(project, network.Key, networkDefinitions);
+            return string.IsNullOrWhiteSpace(resolved) ? [] : [resolved];
+        }
+
+        return [$"{project}_default"];
+    }
+
+    private static string ResolveNetworkName(
+        string project,
+        string networkKey,
+        IReadOnlyDictionary<string, ComposeNetworkDefinition> networkDefinitions)
+    {
+        if (!networkDefinitions.TryGetValue(networkKey, out var definition))
+        {
+            return networkKey.Equals("default", StringComparison.OrdinalIgnoreCase)
+                ? $"{project}_default"
+                : $"{project}_{networkKey}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(definition.Name))
+        {
+            return definition.Name;
+        }
+
+        return definition.Key.Equals("default", StringComparison.OrdinalIgnoreCase)
+            ? $"{project}_default"
+            : $"{project}_{definition.Key}";
     }
 
     private static (int? PublicPort, int? PrivatePort) ParseConfiguredPortMapping(string raw)

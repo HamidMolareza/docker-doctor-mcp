@@ -308,6 +308,153 @@ public sealed class DiagnosticToolTests
     }
 
     [Fact]
+    public async Task StackDiffTool_IgnoresImplicitDefaultNetworks_AndUnpublishedExposedPorts()
+    {
+        var composeFile = Path.Combine(Path.GetTempPath(), $"docker-doctor-joplin-{Guid.NewGuid():N}.yml");
+        await File.WriteAllTextAsync(
+            composeFile,
+            """
+            services:
+              app:
+                image: joplin/server:latest
+                ports:
+                  - "22300:22300"
+                depends_on:
+                  - db
+              db:
+                image: postgres:15
+            """);
+
+        try
+        {
+            var docker = new Mock<IDockerAccessLayer>();
+            docker.Setup(access => access.DiscoverStacksAsync("joplin", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(
+                [
+                    new StackInfo
+                    {
+                        ProjectName = "joplin",
+                        ComposeFiles = [composeFile],
+                    },
+                ]);
+            docker.Setup(access => access.GetServicesAsync("joplin", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(
+                [
+                    new ServiceInfo
+                    {
+                        Name = "app",
+                        Image = "joplin/server:latest",
+                        Ports = ["0.0.0.0:22300->22300/tcp"],
+                        Networks = ["joplin_default"],
+                        DependsOn = ["db"],
+                    },
+                    new ServiceInfo
+                    {
+                        Name = "db",
+                        Image = "postgres:15",
+                        Ports = ["5432/tcp"],
+                        Networks = ["joplin_default"],
+                    },
+                ]);
+
+            var response = await new StackDiffTool().ExecuteAsync(
+                TestResponseFactory.Create(),
+                docker.Object,
+                new ComposeFileParser(),
+                "joplin",
+                CancellationToken.None);
+
+            response.Data.Should().NotBeNull();
+            response.Data!.DriftDetected.Should().BeFalse();
+            response.Data.Findings.Should().NotContain(finding => finding.Rule == "network_drift");
+            response.Data.Findings.Should().NotContain(finding => finding.Rule == "target_port_drift" && finding.Service == "db");
+            response.Data.NormalizationNotes.Should().NotBeEmpty();
+        }
+        finally
+        {
+            File.Delete(composeFile);
+        }
+    }
+
+    [Fact]
+    public async Task StackDiffTool_NormalizesHostNetworkMode_AndExternalNetworkNames()
+    {
+        var adguardCompose = Path.Combine(Path.GetTempPath(), $"docker-doctor-adguard-{Guid.NewGuid():N}.yml");
+        var sqlCompose = Path.Combine(Path.GetTempPath(), $"docker-doctor-sql-{Guid.NewGuid():N}.yml");
+        await File.WriteAllTextAsync(
+            adguardCompose,
+            """
+            services:
+              adguardhome:
+                image: adguard/adguardhome
+                network_mode: host
+            """);
+        await File.WriteAllTextAsync(
+            sqlCompose,
+            """
+            services:
+              sql-server-db:
+                image: mcr.microsoft.com/mssql/server
+                ports:
+                  - "1433:1433"
+                networks:
+                  - dbnet
+            networks:
+              dbnet:
+                external: true
+                name: database_shared_network
+            """);
+
+        try
+        {
+            var docker = new Mock<IDockerAccessLayer>();
+            docker.Setup(access => access.DiscoverStacksAsync("adguard", It.IsAny<CancellationToken>()))
+                .ReturnsAsync([new StackInfo { ProjectName = "adguard", ComposeFiles = [adguardCompose] }]);
+            docker.Setup(access => access.GetServicesAsync("adguard", It.IsAny<CancellationToken>()))
+                .ReturnsAsync([new ServiceInfo { Name = "adguardhome", Image = "adguard/adguardhome", Networks = ["host"] }]);
+
+            var adguardResponse = await new StackDiffTool().ExecuteAsync(
+                TestResponseFactory.Create(),
+                docker.Object,
+                new ComposeFileParser(),
+                "adguard",
+                CancellationToken.None);
+
+            adguardResponse.Data!.DriftDetected.Should().BeFalse();
+
+            docker.Reset();
+            docker.Setup(access => access.DiscoverStacksAsync("docker-services", It.IsAny<CancellationToken>()))
+                .ReturnsAsync([new StackInfo { ProjectName = "docker-services", ComposeFiles = [sqlCompose] }]);
+            docker.Setup(access => access.GetServicesAsync("docker-services", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(
+                [
+                    new ServiceInfo
+                    {
+                        Name = "sql-server-db",
+                        Image = "mcr.microsoft.com/mssql/server",
+                        Ports = ["0.0.0.0:1433->1433/tcp"],
+                        Networks = ["database_shared_network"],
+                    },
+                ]);
+
+            var sqlResponse = await new StackDiffTool().ExecuteAsync(
+                TestResponseFactory.Create(),
+                docker.Object,
+                new ComposeFileParser(),
+                "docker-services",
+                CancellationToken.None);
+
+            sqlResponse.Data!.DriftDetected.Should().BeFalse();
+            sqlResponse.Data.NormalizationNotes.Should().Contain(note => note.Contains("External network 'dbnet'"));
+        }
+        finally
+        {
+            File.Delete(adguardCompose);
+            File.Delete(sqlCompose);
+        }
+    }
+
+    [Fact]
     public async Task StackTimelineTool_ReturnsOrderedLifecycleAndErrorEvents()
     {
         var docker = new Mock<IDockerAccessLayer>();
@@ -400,6 +547,157 @@ public sealed class DiagnosticToolTests
         response.Data.Checks.Should().Contain(check => check.Name == "stack_health" && check.Status == "pass");
         response.Data.Checks.Should().Contain(check => check.Name == "dependency_connectivity" && check.Status == "pass");
         response.Data.Checks.Should().Contain(check => check.Name == "http_probe" && check.Status == "pass");
+    }
+
+    [Fact]
+    public async Task StackSmokeTestTool_FailsWhenValidationFindingsContainRepeatedErrors()
+    {
+        var docker = new Mock<IDockerAccessLayer>();
+        docker.Setup(access => access.GetServicesAsync("adguard", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new ServiceInfo
+                {
+                    Name = "adguardhome",
+                    ContainerId = "svc-adguard",
+                    Image = "adguard/adguardhome",
+                    Health = HealthStatus.Healthy,
+                },
+            ]);
+        docker.Setup(access => access.GetHealthSummaryAsync("adguard", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HealthSummary
+            {
+                OverallStatus = HealthStatus.Healthy,
+                Issues = [new HealthIssue { Service = "adguardhome", Severity = Severity.Info, Message = "No healthcheck configured" }],
+                TopHealthBlockers = ["No healthcheck configured"],
+            });
+        docker.Setup(access => access.GetContainerLogsAsync("svc-adguard", 120, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                "2026/03/25 05:47:40.804999 [error] dnsproxy: exchanging with 217.218.155.155:53 over udp: i/o timeout",
+                "2026/03/25 05:47:41.804999 [error] dnsproxy: exchanging with 217.218.155.155:53 over udp: i/o timeout",
+                "2026/03/25 05:47:42.804999 [error] dnsproxy: exchanging with 217.218.155.155:53 over udp: i/o timeout",
+            ]);
+
+        var response = await new StackSmokeTestTool().ExecuteAsync(
+            TestResponseFactory.Create(),
+            docker.Object,
+            "adguard",
+            CancellationToken.None);
+
+        response.Data.Should().NotBeNull();
+        response.Data!.Status.Should().Be("fail");
+        response.Data.Checks.Should().Contain(check => check.Name == "validation" && check.Status == "fail");
+    }
+
+    [Fact]
+    public async Task StackFixSuggestionsTool_AddsMissingHealthcheckSuggestion()
+    {
+        var docker = new Mock<IDockerAccessLayer>();
+        docker.Setup(access => access.GetServicesAsync("docker-services", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new ServiceInfo
+                {
+                    Name = "sql-server-db",
+                    ContainerId = "svc-sql",
+                    Image = "mcr.microsoft.com/mssql/server",
+                    Health = HealthStatus.NoHealthcheck,
+                },
+            ]);
+        docker.Setup(access => access.GetHealthSummaryAsync("docker-services", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HealthSummary
+            {
+                Issues = [new HealthIssue { Service = "sql-server-db", Severity = Severity.Info, Message = "No healthcheck configured" }],
+            });
+        docker.Setup(access => access.GetContainerLogsAsync("svc-sql", 120, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        var response = await new StackFixSuggestionsTool().ExecuteAsync(
+            TestResponseFactory.Create(),
+            docker.Object,
+            Array.Empty<IDomainAdapter>(),
+            "docker-services",
+            CancellationToken.None);
+
+        response.Data.Should().Contain(suggestion => suggestion.Category == "missing_healthcheck");
+    }
+
+    [Fact]
+    public async Task StackFixSuggestionsTool_AddsOriginBaseUrlSuggestion()
+    {
+        var docker = new Mock<IDockerAccessLayer>();
+        docker.Setup(access => access.GetServicesAsync("joplin", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new ServiceInfo
+                {
+                    Name = "app",
+                    ContainerId = "svc-app",
+                    Image = "joplin/server:latest",
+                    Health = HealthStatus.Healthy,
+                    Ports = ["0.0.0.0:22300->22300/tcp"],
+                },
+            ]);
+        docker.Setup(access => access.GetHealthSummaryAsync("joplin", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HealthSummary());
+        docker.Setup(access => access.GetContainerLogsAsync("svc-app", 120, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        docker.Setup(access => access.HttpProbeAsync("http://localhost:22300/", "GET", null, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HttpProbeResult
+            {
+                Service = "localhost",
+                Method = "GET",
+                Url = "http://localhost:22300/",
+                StatusCode = 404,
+                Error = "HTTP 404 Not Found",
+                BodyPreview = "Invalid origin: http://localhost:22300",
+                Interpretation = "Application may be rejecting the supplied Origin header or configured base URL.",
+            });
+
+        var response = await new StackFixSuggestionsTool().ExecuteAsync(
+            TestResponseFactory.Create(),
+            docker.Object,
+            Array.Empty<IDomainAdapter>(),
+            "joplin",
+            CancellationToken.None);
+
+        response.Data.Should().Contain(suggestion => suggestion.Category == "origin_base_url");
+    }
+
+    [Fact]
+    public async Task StackFixSuggestionsTool_AddsRecurringTimeoutSuggestion()
+    {
+        var docker = new Mock<IDockerAccessLayer>();
+        docker.Setup(access => access.GetServicesAsync("adguard", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new ServiceInfo
+                {
+                    Name = "adguardhome",
+                    ContainerId = "svc-adguard",
+                    Image = "adguard/adguardhome",
+                    Health = HealthStatus.Healthy,
+                },
+            ]);
+        docker.Setup(access => access.GetHealthSummaryAsync("adguard", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HealthSummary());
+        docker.Setup(access => access.GetContainerLogsAsync("svc-adguard", 120, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                "2026/03/25 05:47:40.804999 [error] dnsproxy: exchanging with 217.218.155.155:53 over udp: i/o timeout",
+                "2026/03/25 05:47:41.804999 [error] dnsproxy: exchanging with 217.218.155.155:53 over udp: i/o timeout",
+                "2026/03/25 05:47:42.804999 [error] dnsproxy: exchanging with 217.218.155.155:53 over udp: i/o timeout",
+            ]);
+
+        var response = await new StackFixSuggestionsTool().ExecuteAsync(
+            TestResponseFactory.Create(),
+            docker.Object,
+            Array.Empty<IDomainAdapter>(),
+            "adguard",
+            CancellationToken.None);
+
+        response.Data.Should().Contain(suggestion => suggestion.Category == "recurring_timeout");
     }
 
     [Fact]

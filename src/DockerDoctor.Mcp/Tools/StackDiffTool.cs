@@ -29,6 +29,11 @@ public sealed class StackDiffTool
             .Where(path => !string.IsNullOrWhiteSpace(path))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList() ?? [];
+        var normalizationNotes = new List<string>
+        {
+            "Networks are compared after normalization of implicit defaults, network_mode values, and external network names.",
+            "Port drift compares only explicit compose port mappings against runtime published bindings.",
+        };
 
         var findings = new List<StackDiffFinding>();
         if (composeFiles.Count == 0)
@@ -42,9 +47,9 @@ public sealed class StackDiffTool
             });
         }
 
-        var configuredServices = MergeConfiguredServices(parser, composeFiles, findings);
-        AddPresenceFindings(configuredServices, runtimeServices, findings);
-        AddSharedServiceFindings(configuredServices, runtimeServices, findings);
+        var configuredIntent = MergeConfiguredServices(parser, composeFiles, findings, normalizationNotes);
+        AddPresenceFindings(configuredIntent.Services, runtimeServices, findings);
+        AddSharedServiceFindings(project, configuredIntent, runtimeServices, findings);
 
         var orderedFindings = findings
             .OrderByDescending(finding => finding.Severity)
@@ -58,6 +63,7 @@ public sealed class StackDiffTool
             ComposeFiles = composeFiles,
             DriftDetected = orderedFindings.Any(finding => finding.Rule != "compose_files_missing"),
             Summary = BuildSummary(project, composeFiles.Count, orderedFindings),
+            NormalizationNotes = normalizationNotes,
             Findings = orderedFindings,
         };
 
@@ -71,12 +77,14 @@ public sealed class StackDiffTool
             rawEquivalentTokens: 420);
     }
 
-    private static Dictionary<string, ServiceConfigEntry> MergeConfiguredServices(
+    private static MergedComposeIntent MergeConfiguredServices(
         ComposeFileParser parser,
         IReadOnlyCollection<string> composeFiles,
-        ICollection<StackDiffFinding> findings)
+        ICollection<StackDiffFinding> findings,
+        ICollection<string> normalizationNotes)
     {
-        var merged = new Dictionary<string, ServiceConfigEntry>(StringComparer.OrdinalIgnoreCase);
+        var merged = new Dictionary<string, ComposeServiceDefinition>(StringComparer.OrdinalIgnoreCase);
+        var networks = new Dictionary<string, ComposeNetworkDefinition>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var composeFile in composeFiles)
         {
@@ -93,36 +101,49 @@ public sealed class StackDiffTool
                 continue;
             }
 
-            foreach (var service in parser.Parse(composeFile))
+            var document = parser.ParseDocument(composeFile);
+
+            foreach (var network in document.Networks)
+            {
+                networks[network.Key] = network.Value;
+                if (network.Value.External && !string.IsNullOrWhiteSpace(network.Value.Name))
+                {
+                    normalizationNotes.Add($"External network '{network.Key}' resolves to runtime name '{network.Value.Name}'.");
+                }
+            }
+
+            foreach (var service in document.Services)
             {
                 merged[service.Key] = MergeServiceEntry(merged.TryGetValue(service.Key, out var current) ? current : null, service.Key, service.Value);
             }
         }
 
-        return merged;
+        return new MergedComposeIntent
+        {
+            Services = merged,
+            Networks = networks,
+        };
     }
 
-    private static ServiceConfigEntry MergeServiceEntry(ServiceConfigEntry? current, string serviceName, ComposeServiceDefinition definition)
+    private static ComposeServiceDefinition MergeServiceEntry(ComposeServiceDefinition? current, string serviceName, ComposeServiceDefinition definition)
     {
-        return new ServiceConfigEntry
+        return new ComposeServiceDefinition
         {
-            Name = serviceName,
-            Image = definition.Image ?? current?.Image ?? string.Empty,
-            BuildContext = definition.Build ?? current?.BuildContext,
-            RestartPolicy = definition.Restart ?? current?.RestartPolicy,
+            Image = definition.Image ?? current?.Image,
+            Build = definition.Build ?? current?.Build,
+            Restart = definition.Restart ?? current?.Restart,
             Ports = definition.Ports ?? current?.Ports ?? [],
-            EnvironmentKeys = definition.Environment?.Keys
-                .OrderBy(key => key, StringComparer.OrdinalIgnoreCase)
-                .ToList() ?? current?.EnvironmentKeys ?? [],
+            Environment = definition.Environment ?? current?.Environment,
             Volumes = definition.Volumes ?? current?.Volumes ?? [],
             Networks = definition.Networks ?? current?.Networks ?? [],
+            NetworkMode = definition.NetworkMode ?? current?.NetworkMode,
             DependsOn = definition.DependsOn ?? current?.DependsOn ?? [],
-            HasHealthcheck = definition.Healthcheck is not null || current?.HasHealthcheck == true,
+            Healthcheck = definition.Healthcheck ?? current?.Healthcheck,
         };
     }
 
     private static void AddPresenceFindings(
-        IReadOnlyDictionary<string, ServiceConfigEntry> configuredServices,
+        IReadOnlyDictionary<string, ComposeServiceDefinition> configuredServices,
         IReadOnlyCollection<ServiceInfo> runtimeServices,
         ICollection<StackDiffFinding> findings)
     {
@@ -162,19 +183,20 @@ public sealed class StackDiffTool
     }
 
     private static void AddSharedServiceFindings(
-        IReadOnlyDictionary<string, ServiceConfigEntry> configuredServices,
+        string project,
+        MergedComposeIntent configuredIntent,
         IReadOnlyCollection<ServiceInfo> runtimeServices,
         ICollection<StackDiffFinding> findings)
     {
         foreach (var runtime in runtimeServices)
         {
-            if (!configuredServices.TryGetValue(runtime.Name, out var configured))
+            if (!configuredIntent.Services.TryGetValue(runtime.Name, out var configured))
             {
                 continue;
             }
 
             AddMismatchFinding(
-                configured.Name,
+                runtime.Name,
                 configured.Image,
                 runtime.Image,
                 "image_drift",
@@ -182,50 +204,53 @@ public sealed class StackDiffTool
                 "Recreate the service with the expected image or update the compose file to match the deployed version.",
                 findings);
 
-            AddSetMismatchFinding(
-                configured.Name,
-                ToolAnalysisHelpers.ExtractConfiguredTargetPorts(configured),
-                ToolAnalysisHelpers.ExtractTargetPorts(runtime),
-                "target_port_drift",
-                "Container target ports differ between compose and runtime.",
-                "Review service port mappings and recreate the container if the published target ports drifted.",
-                findings);
+            if (configured.Ports is { Count: > 0 })
+            {
+                AddSetMismatchFinding(
+                    runtime.Name,
+                    ToolAnalysisHelpers.ExtractConfiguredTargetPorts(configured.Ports),
+                    ToolAnalysisHelpers.ExtractPublishedTargetPorts(runtime),
+                    "target_port_drift",
+                    "Published target ports differ between compose intent and runtime bindings.",
+                    "Review explicit port mappings and recreate the container if published bindings drifted.",
+                    findings);
+
+                AddSetMismatchFinding(
+                    runtime.Name,
+                    ToolAnalysisHelpers.ExtractConfiguredPublishedPorts(configured.Ports),
+                    ToolAnalysisHelpers.ExtractPublishedPorts(runtime),
+                    "published_port_drift",
+                    "Published host ports differ between compose and runtime.",
+                    "Review host port mappings and clean up stale containers or overrides.",
+                    findings);
+            }
 
             AddSetMismatchFinding(
-                configured.Name,
-                ToolAnalysisHelpers.ExtractConfiguredPublishedPorts(configured),
-                ToolAnalysisHelpers.ExtractPublishedPorts(runtime),
-                "published_port_drift",
-                "Published host ports differ between compose and runtime.",
-                "Review host port mappings and clean up stale containers or overrides.",
-                findings);
-
-            AddSetMismatchFinding(
-                configured.Name,
-                configured.Networks,
-                runtime.Networks,
+                runtime.Name,
+                ToolAnalysisHelpers.NormalizeExpectedNetworks(project, configured, configuredIntent.Networks),
+                ToolAnalysisHelpers.NormalizeRuntimeNetworks(runtime.Networks),
                 "network_drift",
                 "Attached networks differ between compose and runtime.",
                 "Reconnect the service to the expected networks or update the compose network declarations.",
                 findings);
 
             AddSetMismatchFinding(
-                configured.Name,
-                configured.DependsOn,
+                runtime.Name,
+                configured.DependsOn ?? [],
                 runtime.DependsOn,
                 "dependency_drift",
                 "Declared dependencies differ between compose and runtime metadata.",
                 "Check compose depends_on declarations and redeploy the service metadata if needed.",
                 findings);
 
-            if (configured.HasHealthcheck && runtime.Health == HealthStatus.NoHealthcheck)
+            if (configured.Healthcheck is not null && runtime.Health == HealthStatus.NoHealthcheck)
             {
                 findings.Add(new StackDiffFinding
                 {
                     Rule = "healthcheck_missing_runtime",
                     Severity = Severity.Warning,
-                    Service = configured.Name,
-                    Message = $"Service '{configured.Name}' declares a healthcheck in compose but runtime metadata reports none.",
+                    Service = runtime.Name,
+                    Message = $"Service '{runtime.Name}' declares a healthcheck in compose but runtime metadata reports none.",
                     Expected = "healthcheck configured",
                     Actual = "no healthcheck detected",
                     Remediation = "Recreate the service so the healthcheck definition is applied.",
@@ -309,5 +334,11 @@ public sealed class StackDiffTool
         var blockingCount = findings.Count(finding => finding.Severity >= Severity.Error);
         var warningCount = findings.Count - blockingCount;
         return $"{findings.Count} drift finding(s) detected for '{project}' ({blockingCount} error, {warningCount} warning).";
+    }
+
+    private sealed class MergedComposeIntent
+    {
+        public Dictionary<string, ComposeServiceDefinition> Services { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, ComposeNetworkDefinition> Networks { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     }
 }

@@ -20,6 +20,9 @@ public class StackDiffResult
     [JsonPropertyName("summary")]
     public string Summary { get; init; } = "";
 
+    [JsonPropertyName("normalization_notes")]
+    public List<string> NormalizationNotes { get; init; } = [];
+
     [JsonPropertyName("findings")]
     public List<StackDiffFinding> Findings { get; init; } = [];
 }

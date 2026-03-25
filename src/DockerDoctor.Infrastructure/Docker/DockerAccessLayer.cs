@@ -30,11 +30,20 @@ public class DockerAccessLayer : IDockerAccessLayer
 
     private readonly DockerClient _client;
     private readonly ILogger<DockerAccessLayer> _logger;
+    private readonly Func<HttpMessageHandler> _httpMessageHandlerFactory;
 
-    public DockerAccessLayer(DockerClient client, ILogger<DockerAccessLayer> logger)
+    public DockerAccessLayer(
+        DockerClient client,
+        ILogger<DockerAccessLayer> logger,
+        Func<HttpMessageHandler>? httpMessageHandlerFactory = null)
     {
         _client = client;
         _logger = logger;
+        _httpMessageHandlerFactory = httpMessageHandlerFactory
+            ?? (() => new HttpClientHandler
+            {
+                AllowAutoRedirect = false,
+            });
     }
 
     public async Task<HostSummary> GetHostSummaryAsync(CancellationToken ct = default)
@@ -344,10 +353,7 @@ public class DockerAccessLayer : IDockerAccessLayer
         CancellationToken ct = default)
     {
         var requestUri = new Uri(url, UriKind.Absolute);
-        using var handler = new HttpClientHandler
-        {
-            AllowAutoRedirect = false,
-        };
+        using var handler = _httpMessageHandlerFactory();
         using var client = new HttpClient(handler)
         {
             Timeout = HttpProbeTimeout,
@@ -370,6 +376,7 @@ public class DockerAccessLayer : IDockerAccessLayer
 
             using var response = await client.SendAsync(request, ct);
             var body = await response.Content.ReadAsStringAsync(ct);
+            var requestHeaders = BuildRequestHeaderSummary(request, requestUri, originHeader);
             stopwatch.Stop();
             _logger.LogDebug(
                 "HTTP probe completed for {Url} with status {StatusCode} in {DurationMs}ms",
@@ -389,6 +396,7 @@ public class DockerAccessLayer : IDockerAccessLayer
                 BodyPreview = string.IsNullOrWhiteSpace(body)
                     ? null
                     : body[..Math.Min(body.Length, 300)],
+                RequestHeaders = requestHeaders,
                 Headers = response.Headers
                     .Concat(response.Content.Headers)
                     .GroupBy(header => header.Key, StringComparer.OrdinalIgnoreCase)
@@ -414,6 +422,7 @@ public class DockerAccessLayer : IDockerAccessLayer
                 HostHeader = hostHeader,
                 OriginHeader = originHeader,
                 ResponseTimeMs = stopwatch.Elapsed.TotalMilliseconds,
+                RequestHeaders = BuildRequestHeaderSummary(requestUri, hostHeader, originHeader),
                 Error = ex is TaskCanceledException && !ct.IsCancellationRequested
                     ? $"HTTP probe timed out after {HttpProbeTimeout.TotalSeconds:0} seconds"
                     : ex.Message,
@@ -423,6 +432,45 @@ public class DockerAccessLayer : IDockerAccessLayer
                     : "Transport-level HTTP request failure.",
             };
         }
+    }
+
+    private static Dictionary<string, string> BuildRequestHeaderSummary(
+        HttpRequestMessage request,
+        Uri requestUri,
+        string? originHeader)
+    {
+        var headers = BuildRequestHeaderSummary(requestUri, request.Headers.Host, originHeader);
+
+        foreach (var header in request.Headers)
+        {
+            if (string.Equals(header.Key, "Host", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(header.Key, "Origin", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            headers[header.Key] = string.Join(", ", header.Value);
+        }
+
+        return headers;
+    }
+
+    private static Dictionary<string, string> BuildRequestHeaderSummary(
+        Uri requestUri,
+        string? hostHeader,
+        string? originHeader)
+    {
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Host"] = string.IsNullOrWhiteSpace(hostHeader) ? requestUri.Authority : hostHeader,
+        };
+
+        if (!string.IsNullOrWhiteSpace(originHeader))
+        {
+            headers["Origin"] = originHeader;
+        }
+
+        return headers;
     }
 
     public async Task<RecreateResult> RecreateServiceAsync(

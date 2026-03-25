@@ -37,9 +37,11 @@ dotnet test tests/DockerDoctor.Tests/DockerDoctor.Tests.csproj
 - Read-only tools: `docker_host_summary`, `stack_discover`, `stack_health_summary`, `stack_recent_errors`, `stack_connectivity_matrix`, `stack_http_probe`, `stack_config_summary`, `stack_validate`, `stack_fix_suggestions`, `stack_diff`, `stack_timeline`, `stack_smoke_test`
 - Mutating tool: `stack_recreate_component`
 - `stack_http_probe` supports optional `method`, `hostHeader`, and `originHeader`
+- `stack_http_probe` returns a safe `request_headers` summary so Host/Origin-sensitive behavior can be debugged from the tool response
 - `stack_diff` compares discovered compose metadata with current runtime state to detect drift
+- `stack_diff` reports `normalization_notes` describing how implicit defaults and external network names were normalized
 - `stack_timeline` summarizes recent starts, restarts, warnings, and errors without returning raw logs
-- `stack_smoke_test` is the preferred fast verification tool after config or recreate changes
+- `stack_smoke_test` is the preferred fast verification tool after config or recreate changes and now degrades/fails when derived validation or repeated error signals are present
 - `stack_recreate_component` should be exercised with `dryRun=true` before real execution
 
 ## Safety
