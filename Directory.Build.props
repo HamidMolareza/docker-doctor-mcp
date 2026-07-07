@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- Disable NuGet vulnerability auditing during restore to avoid requests to api.nuget.org vulnerability endpoints on restricted networks. -->
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+</Project>
